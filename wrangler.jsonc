@@ -1,0 +1,16 @@
+{
+  "name": "transformai-mcp-frete",
+  "main": "src/index.js",
+  "compatibility_date": "2026-11-30",
+  "workers_dev": false,
+  "preview_urls": false,
+  "routes": [
+    { "pattern": "transformai.app.br/api/v1/frete*", "zone_name": "transformai.app.br" },
+    { "pattern": "transformai.app.br/mcp/frete*", "zone_name": "transformai.app.br" }
+  ],
+  "assets": { "directory": "./dados", "binding": "DADOS", "run_worker_first": true, "html_handling": "none" },
+  "ratelimits": [
+    { "name": "LIMITE", "namespace_id": "30", "simple": { "limit": 60, "period": 60 } }
+  ],
+  "observability": { "enabled": true }
+}
