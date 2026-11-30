@@ -28,6 +28,7 @@ const simulacao = {
   pedagio_rs: dinheiroOuNulo, total_viagem_rs: dinheiroOuNulo, subtotal_conhecido_rs: dinheiro,
   total_viagem_eh_estimativa: { type: 'boolean' },
   pracas: { type: 'array', items: { type: 'object' } }, pendencias: { type: 'array', items: { type: 'string' } },
+  motivo_rota_indisponivel: { type: ['string', 'null'] },
   calibracao: { type: ['object', 'null'] }, versao_dados: { type: 'string' }, fontes: { type: 'object' },
 };
 

@@ -35,6 +35,7 @@ const cidades = [
 
 const calibracao = {
   fator_km: 1.32, n: 40, n_teste: 8, erro_relativo_p90: 0.21, pedagio_rs_km_eixo: { 6: 0.23 },
+  faixa_km_geodesicos: [20, 2000], n_pedagio_por_eixo: { 6: 20 },
 };
 const dados = {
   manifesto: { esquema: 1, versao: 'fixture-local', fixture: true, fontes: { ibge: { url: 'https://servicodados.ibge.gov.br/' } } },
@@ -54,7 +55,7 @@ const dados = {
       distancia_km: 110.125, pedagio_centavos_por_eixo: { 6: 0 }, cobertura_por_eixo: { 6: 'completo' },
       pracas: [], pendencias: [],
     },
-  } },
+  }, indisponiveis: { '3550704:1506807': 'balsa_ou_fronteira_sinalizada' } },
   calibracao: { geral: calibracao, por_corredor: { 'Centro-Oeste:Sudeste': { ...calibracao, fator_km: 1.27 } } },
 };
 const app = criarApp({ carregar: async () => dados });
@@ -115,10 +116,19 @@ test('geodésica e calibração mantêm direção, erro P90 e quantidade de pare
   assert.equal(regional.calibracao.fator_km, 1.27);
   assert.equal(regional.calibracao.erro_relativo_p90, 0.21);
   assert.equal(regional.calibracao.n_teste, 8);
+  assert.equal(regional.calibracao.n_pedagio_eixo, 20);
   assert.ok(regional.total_viagem_eh_estimativa && regional.distancia_km > regional.calibracao.distancia_geodesica_km);
   const geral = await resultado(await post('/simular', { origem: 'Santarem-PA', destino: 'Catalão-GO' }));
   assert.equal(geral.calibracao.grupo, 'geral');
   assert.equal(geral.cobertura_pedagio, 'estimado');
+});
+
+test('fallback informa extrapolação e preserva a limitação da matriz', async () => {
+  const r = await resultado(await post('/simular', { origem: '3550704', destino: '1506807' }));
+  assert.equal(r.metodo_rota, 'estimativa_calibrada');
+  assert.equal(r.motivo_rota_indisponivel, 'balsa_ou_fronteira_sinalizada');
+  assert.equal(r.calibracao.extrapolada, true);
+  assert.match(r.pendencias.join(' '), /fora da faixa/);
 });
 
 test('homônimos exigem confirmação e filtro de UF resolve a busca sem acento', async () => {

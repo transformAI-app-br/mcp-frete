@@ -112,16 +112,20 @@ function estimar(a, b, eixos, d) {
   const km = Number((geodesica * grupo.fator_km).toFixed(3));
   const tarifa = grupo.pedagio_rs_km_eixo?.[eixos];
   const temTarifa = Number.isFinite(tarifa) && tarifa >= 0;
+  const faixa = grupo.faixa_km_geodesicos ?? null;
+  const extrapolada = faixa !== null && (geodesica < faixa[0] || geodesica > faixa[1]);
   return {
     km,
     pedagio_centavos: temTarifa ? Math.round(tarifa * km * 100) : null,
     cobertura: temTarifa ? 'estimado' : 'parcial',
     pracas: [],
     pendencias: ['Distância estimada entre sedes. Confirme a conexão rodoviária, o itinerário e os pedágios da viagem real.',
+      ...(extrapolada ? ['Distância fora da faixa geodésica dos pares de treino.'] : []),
       ...(!temTarifa ? ['Sem calibração de pedágio para este número de eixos.'] : [])],
     calibracao: {
       grupo: corredor ? chave : 'geral', distancia_geodesica_km: Number(geodesica.toFixed(3)),
       fator_km: grupo.fator_km, n: grupo.n, n_teste: grupo.n_teste, erro_relativo_p90: grupo.erro_relativo_p90,
+      faixa_km_geodesicos: faixa, extrapolada, n_pedagio_eixo: grupo.n_pedagio_por_eixo?.[eixos] ?? null,
     },
   };
 }
@@ -131,7 +135,9 @@ function simular(entrada, d) {
   const a = resolver(entrada.origem, d, 'origem');
   const b = resolver(entrada.destino, d, 'destino');
   if (a.codigo === b.codigo) throw new ErroEntrada('Para trajetos no mesmo município, informe a distância no cálculo de piso.', 422);
-  const exata = d.rotas.rotas[`${a.codigo}:${b.codigo}`];
+  const par = `${a.codigo}:${b.codigo}`;
+  const exata = d.rotas.rotas[par];
+  const motivo = d.rotas.indisponiveis?.[par] ?? null;
   const rota = exata ? {
     km: exata.distancia_km,
     pedagio_centavos: exata.pedagio_centavos_por_eixo?.[eixos] ?? null,
@@ -150,7 +156,8 @@ function simular(entrada, d) {
     pedagio_rs: conhecido ? emReais(BigInt(rota.pedagio_centavos)) : null,
     cobertura_pedagio: rota.cobertura,
     pracas: rota.pracas,
-    pendencias: rota.pendencias,
+    pendencias: motivo ? [...rota.pendencias, 'O cálculo rodoviário deste par ficou indisponível no lote.'] : rota.pendencias,
+    motivo_rota_indisponivel: motivo,
     calibracao: rota.calibracao ?? null,
     total_viagem_rs: total,
     subtotal_conhecido_rs: subtotal,
