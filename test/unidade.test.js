@@ -234,4 +234,20 @@ test('pacote versionado confere as fontes, a malha, a matriz e os 12 coeficiente
     assert.ok(Number.isFinite(rota.distancia_km) && rota.distancia_km > 0, par);
   }
   assert.ok(artefatos.calibracao.geral.fator_km >= 1);
+
+  const real = criarApp({ carregar: async () => ({ manifesto, ...artefatos }) });
+  const argumentos = { origem: 'São Paulo-SP', destino: 'Goiânia-GO', eixos: 6 };
+  const restReal = await resultado(await real.fetch(req(rest + '/simular', argumentos)));
+  assert.deepEqual(
+    [restReal.origem.codigo, restReal.destino.codigo, restReal.distancia_km],
+    ['3550308', '5208707', 898.843],
+  );
+  assert.ok(restReal.pedagio_rs >= 262.20, 'Subtotal deve incluir as três praças Way-153 da Deliberação 67/2026');
+  assert.equal(restReal.metodo_rota, 'rota_exata');
+  assert.equal(restReal.cobertura_pedagio, 'parcial');
+  assert.equal(restReal.total_viagem_rs, null);
+  const rpcReal = await resultado(await real.fetch(req('/mcp/frete', {
+    jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'simular_frete', arguments: argumentos },
+  })));
+  assert.deepEqual(rpcReal.result.structuredContent, restReal);
 });
