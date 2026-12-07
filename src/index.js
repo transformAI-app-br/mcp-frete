@@ -134,7 +134,7 @@ export function criarApp({ carregar = dadosPublicados } = {}) {
       const metodo = rota === '/openapi.json' ? 'GET' : op?.metodo;
       if (!metodo) return json({ erro: 'Caminho inexistente.' }, 404);
       if (req.method !== metodo) return json({ erro: `Use ${metodo}.` }, 405, { Allow: `${metodo}, OPTIONS` });
-      if (!op) return json(openapi, 200, { 'Cache-Control': 'public, max-age=3600' });
+      if (!op) return json(openapi, 200, { 'Cache-Control': 'private, no-cache' });
 
       try {
         const entrada = metodo === 'GET' ? lerPesquisa(url, op) : await lerJson(req);

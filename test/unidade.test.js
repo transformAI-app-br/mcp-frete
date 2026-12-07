@@ -152,7 +152,9 @@ test('erros de domínio e de validação preservam causa sem chutar valores', as
 });
 
 test('OpenAPI 3.1 e MCP compartilham quatro ferramentas, nomes e esquemas', async () => {
-  const spec = await resultado(await app.fetch(req(rest + '/openapi.json')));
+  const resposta = await app.fetch(req(rest + '/openapi.json'));
+  assert.equal(resposta.headers.get('Cache-Control'), 'private, no-cache');
+  const spec = await resultado(resposta);
   const lista = (await resultado(await rpc('tools/list'))).result.tools;
   assert.equal(spec.openapi, '3.1.0');
   assert.equal(lista.length, 4);
