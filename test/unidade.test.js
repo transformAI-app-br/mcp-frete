@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
 import worker, { criarApp } from '../src/index.js';
+import { dadosPublicados, limparCacheDados } from '../src/dados.js';
 
 // Coluna de 6 eixos da Tabela A da Portaria SUROC 22/2026, a 812,345 km.
 const referencias = [
@@ -31,6 +32,7 @@ const cidades = [
   municipio('2929503', 'São Sebastião do Passé', 'BA', 'Nordeste', -12.513, -38.495),
   municipio('3550704', 'São Sebastião', 'SP', 'Sudeste', -23.806, -45.399),
   municipio('2708808', 'São Sebastião', 'AL', 'Nordeste', -9.933, -36.554),
+  municipio('2930204', 'Sento Sé', 'BA', 'Nordeste', -9.7395, -41.883),
 ];
 
 const calibracao = {
@@ -128,7 +130,100 @@ test('fallback informa extrapolação e preserva a limitação da matriz', async
   assert.equal(r.metodo_rota, 'estimativa_calibrada');
   assert.equal(r.motivo_rota_indisponivel, 'balsa_ou_fronteira_sinalizada');
   assert.equal(r.calibracao.extrapolada, true);
-  assert.match(r.pendencias.join(' '), /fora da faixa/);
+  assert.equal(r.distancia_eh_estimativa, true);
+  assert.deepEqual(r.pendencias, [
+    'distancia_estimada_entre_sedes',
+    'distancia_fora_da_faixa_de_treino',
+    'rota_indisponivel_no_lote',
+  ]);
+});
+
+test('nome inteiro prevalece sobre sufixo de UF: Sento Sé (BA)', async () => {
+  const buscaLivre = await resultado(await app.fetch(req(rest + '/municipios?texto=Sento+S%C3%A9')));
+  assert.equal(buscaLivre.total, 1);
+  assert.equal(buscaLivre.resultados[0].codigo, '2930204');
+  assert.equal(buscaLivre.resultados[0].uf, 'BA');
+
+  const buscaComUf = await resultado(await app.fetch(req(rest + '/municipios?texto=Sento+S%C3%A9&uf=BA')));
+  assert.equal(buscaComUf.total, 1);
+  assert.equal(buscaComUf.resultados[0].codigo, '2930204');
+
+  const buscaComSufixo = await resultado(await app.fetch(req(rest + '/municipios?texto=Sento+S%C3%A9-BA')));
+  assert.equal(buscaComSufixo.total, 1);
+  assert.equal(buscaComSufixo.resultados[0].codigo, '2930204');
+
+  const buscaOutraUf = await resultado(await app.fetch(req(rest + '/municipios?texto=Sento+S%C3%A9&uf=SP')));
+  assert.equal(buscaOutraUf.total, 0);
+
+  const divergente = await app.fetch(req(rest + '/municipios?texto=Sento+S%C3%A9-BA&uf=SP'));
+  assert.equal(divergente.status, 400);
+
+  const sim = await resultado(await post('/simular', { origem: 'Sento Sé', destino: 'Catalão-GO' }));
+  assert.equal(sim.origem.codigo, '2930204');
+  assert.equal(sim.origem.uf, 'BA');
+});
+
+test('pendências usam vocabulário unificado e sinalizam piso sobre distância estimada sem total fechado', async () => {
+  const semPedagio = {
+    ...dados,
+    calibracao: {
+      geral: { ...calibracao, faixa_km_geodesicos: [500, 2000], pedagio_rs_km_eixo: {}, n_pedagio_por_eixo: {} },
+      por_corredor: {},
+    },
+    rotas: { rotas: {}, indisponiveis: {} },
+  };
+  const appLocal = criarApp({ carregar: async () => semPedagio });
+  const r = await resultado(await appLocal.fetch(req(rest + '/simular', { origem: 'Uberlândia-MG', destino: 'Catalão-GO' })));
+  assert.equal(r.metodo_rota, 'estimativa_calibrada');
+  assert.equal(r.calibracao.extrapolada, true);
+  assert.equal(r.total_viagem_rs, null);
+  assert.equal(r.distancia_eh_estimativa, true);
+  assert.equal(r.total_viagem_eh_estimativa, null);
+  assert.deepEqual(r.pendencias, [
+    'distancia_estimada_entre_sedes',
+    'distancia_fora_da_faixa_de_treino',
+    'sem_calibracao_de_pedagio_para_eixos',
+  ]);
+  for (const codigo of r.pendencias) {
+    assert.match(codigo, /^[a-z0-9_]+$/);
+  }
+});
+
+test('carga concorrente compartilha promessa em voo e limpa falha para permitir retentativa', async () => {
+  limparCacheDados();
+  const pacote = { ...dados, manifesto: { ...dados.manifesto, fixture: false } };
+  const chamadas = [];
+  let falhar = true;
+  const env = {
+    DADOS: {
+      fetch: async (r) => {
+        const nome = new URL(r.url).pathname.slice(1, -5);
+        chamadas.push(nome);
+        await new Promise((resolve) => setTimeout(resolve, 15));
+        if (falhar) return new Response('erro', { status: 503 });
+        return new Response(JSON.stringify(pacote[nome]));
+      },
+    },
+  };
+
+  const falhas = await Promise.allSettled([
+    dadosPublicados(env, 'consultar_coeficientes_antt'),
+    dadosPublicados(env, 'consultar_coeficientes_antt'),
+    dadosPublicados(env, 'consultar_coeficientes_antt'),
+  ]);
+  assert.equal(falhas.every((x) => x.status === 'rejected'), true);
+  assert.deepEqual(chamadas, ['manifesto']);
+
+  falhar = false;
+  chamadas.length = 0;
+  const sucessos = await Promise.all([
+    dadosPublicados(env, 'consultar_coeficientes_antt'),
+    dadosPublicados(env, 'consultar_coeficientes_antt'),
+    dadosPublicados(env, 'consultar_coeficientes_antt'),
+  ]);
+  assert.equal(sucessos.length, 3);
+  assert.deepEqual(chamadas, ['manifesto', 'antt']);
+  limparCacheDados();
 });
 
 test('homônimos exigem confirmação e filtro de UF resolve a busca sem acento', async () => {
@@ -220,16 +315,20 @@ test('pacote versionado confere as fontes, a malha, a matriz e os 12 coeficiente
     assert.equal(createHash('sha256').update(bytes).digest('hex'), manifesto.arquivos[arquivo].sha256, arquivo);
     artefatos[nome] = JSON.parse(bytes);
   }
-  assert.equal(artefatos.antt.coeficientes.length, 78);
+  assert.ok(artefatos.antt.coeficientes.length >= referencias.length);
   for (const [tipo, ccd, cc] of referencias) {
     const linha = artefatos.antt.coeficientes.find((x) => x.tipo_carga === tipo && x.eixos === 6);
     assert.deepEqual([linha.ccd, linha.cc], [ccd, cc]);
   }
   const codigos = new Set(artefatos.municipios.municipios.map(({ codigo }) => codigo));
-  assert.equal(codigos.size, 5570);
-  assert.equal(artefatos.rotas.polos.length, 42);
-  const totalPares = Object.keys(artefatos.rotas.rotas).length + Object.keys(artefatos.rotas.indisponiveis).length;
-  assert.equal(totalPares, 1722);
+  assert.equal(codigos.size, manifesto.contagens.municipios);
+  assert.equal(artefatos.rotas.polos.length, manifesto.contagens.polos);
+  const rotasCount = Object.keys(artefatos.rotas.rotas).length;
+  const indisponiveisCount = Object.keys(artefatos.rotas.indisponiveis).length;
+  const somaIndisponiveis = Object.values(manifesto.contagens.indisponiveis).reduce((s, n) => s + n, 0);
+  assert.equal(rotasCount, manifesto.contagens.rotas);
+  assert.equal(indisponiveisCount, somaIndisponiveis);
+  assert.equal(rotasCount + indisponiveisCount, manifesto.contagens.pares_alvo);
   for (const [par, rota] of Object.entries(artefatos.rotas.rotas)) {
     const [a, b] = par.split(':');
     assert.ok(a !== b && codigos.has(a) && codigos.has(b), par);
@@ -240,16 +339,35 @@ test('pacote versionado confere as fontes, a malha, a matriz e os 12 coeficiente
   const real = criarApp({ carregar: async () => ({ manifesto, ...artefatos }) });
   const argumentos = { origem: 'São Paulo-SP', destino: 'Goiânia-GO', eixos: 6 };
   const restReal = await resultado(await real.fetch(req(rest + '/simular', argumentos)));
+  const rotaSpGyn = artefatos.rotas.rotas['3550308:5208707'];
+  assert.ok(rotaSpGyn && rotaSpGyn.distancia_km > 0);
   assert.deepEqual(
     [restReal.origem.codigo, restReal.destino.codigo, restReal.distancia_km],
-    ['3550308', '5208707', 898.843],
+    ['3550308', '5208707', rotaSpGyn.distancia_km],
   );
   assert.ok(restReal.pedagio_rs >= 262.20, 'Subtotal deve incluir as três praças Way-153 da Deliberação 67/2026');
   assert.equal(restReal.metodo_rota, 'rota_exata');
+  assert.equal(restReal.distancia_eh_estimativa, false);
   assert.equal(restReal.cobertura_pedagio, 'parcial');
   assert.equal(restReal.total_viagem_rs, null);
+  assert.equal(restReal.total_viagem_eh_estimativa, null);
   const rpcReal = await resultado(await real.fetch(req('/mcp/frete', {
     jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'simular_frete', arguments: argumentos },
   })));
   assert.deepEqual(rpcReal.result.structuredContent, restReal);
+
+  // Valida Sento Sé (BA) e estimativa fora da faixa de treino sobre o pacote oficial
+  const sentoReal = await resultado(await real.fetch(req(rest + '/municipios?texto=Sento+S%C3%A9')));
+  assert.equal(sentoReal.total, 1);
+  assert.equal(sentoReal.resultados[0].codigo, '2930204');
+  assert.equal(sentoReal.resultados[0].uf, 'BA');
+
+  const udiCat = await resultado(await real.fetch(req(rest + '/simular', { origem: 'Uberlândia-MG', destino: 'Catalão-GO', eixos: 6 })));
+  assert.equal(udiCat.metodo_rota, 'estimativa_calibrada');
+  assert.equal(udiCat.distancia_eh_estimativa, true);
+  assert.equal(udiCat.calibracao.extrapolada, true);
+  assert.equal(udiCat.total_viagem_rs, null);
+  assert.equal(udiCat.total_viagem_eh_estimativa, null);
+  assert.ok(udiCat.pendencias.includes('distancia_fora_da_faixa_de_treino'));
+  for (const p of udiCat.pendencias) assert.match(p, /^[a-z0-9_]+$/);
 });

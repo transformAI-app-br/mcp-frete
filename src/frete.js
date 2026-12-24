@@ -60,24 +60,68 @@ function distribuirPeso({ carga_util_t, toneladas }, valor) {
   };
 }
 
-function recorte(texto, uf) {
+const indicesMunicipios = new WeakMap();
+
+function obterIndice(lista) {
+  let indice = indicesMunicipios.get(lista);
+  if (indice) return indice;
+  const itens = lista.map((m) => {
+    const temApelidos = Array.isArray(m.apelidos) && m.apelidos.length > 0;
+    const apelidos = temApelidos ? m.apelidos : [normalizar(m.nome)];
+    const sufixoUf = ` ${m.uf.toLowerCase()}`;
+    const nomesSemUf = temApelidos ? apelidos.filter((a) => !a.endsWith(sufixoUf)) : apelidos;
+    return { m, apelidos, nomes: nomesSemUf.length ? nomesSemUf : apelidos };
+  });
+  const porTermo = new Map();
+  const nomesExatos = new Set();
+  for (const item of itens) {
+    for (const chave of new Set(item.apelidos)) {
+      let grupo = porTermo.get(chave);
+      if (!grupo) {
+        grupo = [];
+        porTermo.set(chave, grupo);
+      }
+      grupo.push(item.m);
+    }
+    for (const nome of item.nomes) nomesExatos.add(nome);
+  }
+  const porCodigo = new Map(lista.map((m) => [m.codigo, m]));
+  indice = { itens, porTermo, porCodigo, nomesExatos };
+  indicesMunicipios.set(lista, indice);
+  return indice;
+}
+
+function recorte(texto, uf, nomesExatos) {
   const nome = normalizar(texto);
-  const sufixo = nome.match(/ (\p{L}{2})$/u)?.[1].toUpperCase();
-  const explicita = UFS.has(sufixo) ? sufixo : null;
   const normalUf = uf?.toUpperCase();
   if (normalUf && !UFS.has(normalUf)) throw new ErroEntrada('UF não reconhecida.');
+  if (!nome) return { termo: '', uf: normalUf ?? null };
+  if (nomesExatos?.has(nome)) {
+    return { termo: nome, uf: normalUf ?? null };
+  }
+  const sufixo = nome.match(/ (\p{L}{2})$/u)?.[1].toUpperCase();
+  const explicita = UFS.has(sufixo) ? sufixo : null;
   if (normalUf && explicita && normalUf !== explicita) throw new ErroEntrada('A UF informada diverge da UF no nome.');
   return { termo: explicita ? nome.slice(0, -3) : nome, uf: normalUf ?? explicita };
 }
 
 function pesquisa(texto, uf, d) {
-  const { termo, uf: sigla } = recorte(texto, uf);
+  const indice = obterIndice(d.municipios.municipios);
+  const { termo, uf: sigla } = recorte(texto, uf, indice.nomesExatos);
   if (!termo) throw new ErroEntrada('Informe um nome ou código IBGE.');
-  const base = d.municipios.municipios.filter((m) => !sigla || m.uf === sigla);
-  const nomeIgual = (m) => normalizar(m.nome) === termo || m.apelidos.includes(termo);
-  const exatos = base.filter((m) => m.codigo === termo || nomeIgual(m));
-  if (exatos.length || /^[0-9]+$/.test(termo)) return { exatos, achados: exatos };
-  return { exatos, achados: base.filter((m) => normalizar(m.nome).includes(termo)) };
+  const aceitaUf = (m) => !sigla || m.uf === sigla;
+  if (/^[0-9]+$/.test(termo)) {
+    const porCod = indice.porCodigo.get(termo);
+    const exatos = porCod && aceitaUf(porCod) ? [porCod] : [];
+    return { exatos, achados: exatos };
+  }
+  const exatos = (indice.porTermo.get(termo) ?? []).filter(aceitaUf);
+  if (exatos.length) return { exatos, achados: exatos };
+  const achados = [];
+  for (const item of indice.itens) {
+    if (aceitaUf(item.m) && item.nomes.some((n) => n.includes(termo))) achados.push(item.m);
+  }
+  return { exatos, achados };
 }
 
 function atribuirOrigem(m, d) {
@@ -119,9 +163,9 @@ function estimar(a, b, eixos, d) {
     pedagio_centavos: temTarifa ? Math.round(tarifa * km * 100) : null,
     cobertura: temTarifa ? 'estimado' : 'parcial',
     pracas: [],
-    pendencias: ['Distância estimada entre sedes. Confirme a conexão rodoviária, o itinerário e os pedágios da viagem real.',
-      ...(extrapolada ? ['Distância fora da faixa geodésica dos pares de treino.'] : []),
-      ...(!temTarifa ? ['Sem calibração de pedágio para este número de eixos.'] : [])],
+    pendencias: ['distancia_estimada_entre_sedes',
+      ...(extrapolada ? ['distancia_fora_da_faixa_de_treino'] : []),
+      ...(!temTarifa ? ['sem_calibracao_de_pedagio_para_eixos'] : [])],
     calibracao: {
       grupo: corredor ? chave : 'geral', distancia_geodesica_km: Number(geodesica.toFixed(3)),
       fator_km: grupo.fator_km, n: grupo.n, n_teste: grupo.n_teste, erro_relativo_p90: grupo.erro_relativo_p90,
@@ -156,12 +200,13 @@ function simular(entrada, d) {
     pedagio_rs: conhecido ? emReais(BigInt(rota.pedagio_centavos)) : null,
     cobertura_pedagio: rota.cobertura,
     pracas: rota.pracas,
-    pendencias: motivo ? [...rota.pendencias, 'O cálculo rodoviário deste par ficou indisponível no lote.'] : rota.pendencias,
+    pendencias: motivo ? [...rota.pendencias, 'rota_indisponivel_no_lote'] : rota.pendencias,
     motivo_rota_indisponivel: motivo,
     calibracao: rota.calibracao ?? null,
+    distancia_eh_estimativa: !exata,
     total_viagem_rs: total,
     subtotal_conhecido_rs: subtotal,
-    total_viagem_eh_estimativa: total !== null && (!exata || rota.cobertura === 'estimado'),
+    total_viagem_eh_estimativa: total === null ? null : (!exata || rota.cobertura === 'estimado'),
     ...distribuirPeso(entrada, total),
     versao_dados: d.manifesto.versao,
     fontes: d.manifesto.fontes,
