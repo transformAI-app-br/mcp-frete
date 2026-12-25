@@ -1,0 +1,1590 @@
+{
+  "esquema": 1,
+  "aplicacao": "transformai-mcp-frete",
+  "repositorio": "transformAI-app-br/mcp-frete",
+  "blueprint": "TAI-BP-003",
+  "card": 1727,
+  "branch_base": "origin/main",
+  "commit_base": "1c63cab3553714bfd71d0ede1cb0216a52429b26",
+  "commit_base_curto": "1c63cab",
+  "idioma": "pt-BR",
+  "padrao_redacao": "PTS-transformAI (D-0030, D-0031)",
+  "gerado_em": "2026-12-24",
+  "visao_geral": {
+    "resumo": "Serviço Cloudflare Worker sem estado que expõe a API REST (/api/v1/frete/*) e o servidor MCP Streamable HTTP (/mcp/frete) para consulta da Tabela A da ANTT, busca de sedes municipais do IBGE e simulação de frete rodoviário no Brasil.",
+    "consumidores_conhecidos": [
+      "Bot da AVB e núcleo de agentes da transformAI (ferramenta simular_frete)",
+      "Clientes HTTP/REST e clientes MCP públicos"
+    ],
+    "edicao_dados_ativa": {
+      "versao": "2026-11-30-r1",
+      "data_referencia": "2026-11-30",
+      "ato_antt": "Portaria SUROC nº 22, de 28 de setembro de 2026",
+      "vigencia_antt": "2026-09-30",
+      "tipos_carga": 12,
+      "coeficientes_antt": 78,
+      "municipios": 5570,
+      "municipios_excluidos": 1,
+      "polos_rotas": 42,
+      "rotas_exatas": 1419,
+      "rotas_indisponiveis": 303,
+      "corredores_calibracao": 25
+    }
+  },
+  "arquitetura": {
+    "estilo": "Cloudflare Worker ESM sem dependências npm de runtime e sem chamadas externas durante o atendimento.",
+    "fluxo": [
+      "Entrada HTTP em src/index.js (criarApp/fetch) normaliza caminho e aplica rate limit LIMITE por CF-Connecting-IP.",
+      "Requisições a /mcp/frete passam por mcp() (validação de Origin, JSON-RPC 2.0, limite de 16 KiB e despacho para tools/call).",
+      "Requisições a /api/v1/frete/* validam método HTTP, servem OpenAPI 3.1 com cache privado ou leem query/JSON.",
+      "validarEntrada() em src/contrato.js aplica o esquema único de cada operação.",
+      "dadosPublicados() em src/dados.js carrega manifesto.json e apenas os JSONs exigidos pela operação via env.DADOS, com cache em memória e bloqueio de fixture/parcial.",
+      "executar em src/frete.js calcula coeficientes, busca municipal, piso ANTT em BigInt ou simulação de frete (rota_exata ou estimativa_calibrada)."
+    ]
+  },
+  "invariantes": [
+    {
+      "id": "INV-01",
+      "titulo": "Tabela A da ANTT com aritmética inteira",
+      "regra": "O piso de ida calcula CCD × km + CC em BigInt arredondado ao centavo (arredondarDiv), cobrindo 12 tipos de carga e 78 coeficientes da Portaria SUROC nº 22/2026 (eixos 2, 3, 4, 5, 6, 7 e 9). Combinações inexistentes retornam HTTP 422.",
+      "evidencias": [
+        {
+          "ref": "src/frete.js:7-10",
+          "simbolo": "arredondarDiv"
+        },
+        {
+          "ref": "src/frete.js:23-38",
+          "simbolo": "valoresPiso"
+        },
+        {
+          "ref": "test/unidade.test.js:8-21",
+          "simbolo": "referencias"
+        }
+      ],
+      "origem": "README.md:16; src/frete.js:23-38; dados/antt.json:1"
+    },
+    {
+      "id": "INV-02",
+      "titulo": "Retorno vazio a 92% do CCD sem CC adicional",
+      "regra": "Quando retorno_vazio=true, acrescenta 0,92 × CCD × km_retorno sem somar CC na volta. Se km_retorno for omitido, usa km da ida. Enviar km_retorno sem retorno_vazio=true retorna HTTP 400.",
+      "evidencias": [
+        {
+          "ref": "src/frete.js:27-37",
+          "simbolo": "retorno_vazio"
+        },
+        {
+          "ref": "test/unidade.test.js:83-89",
+          "simbolo": "retorno vazio"
+        }
+      ],
+      "origem": "README.md:16; src/frete.js:27-37"
+    },
+    {
+      "id": "INV-03",
+      "titulo": "Separação explícita entre rota_exata e estimativa_calibrada",
+      "regra": "Pares presentes em dados/rotas.json (1.419 rotas entre 42 polos) usam metodo_rota=\"rota_exata\". Demais pares usam \"estimativa_calibrada\" (Haversine × fator_km por corredor regional ou geral), informando n, n_teste, erro_relativo_p90, faixa_km_geodesicos, extrapolada e motivo_rota_indisponivel.",
+      "evidencias": [
+        {
+          "ref": "src/frete.js:95-131",
+          "simbolo": "estimar"
+        },
+        {
+          "ref": "src/frete.js:133-169",
+          "simbolo": "simular"
+        }
+      ],
+      "origem": "README.md:17; commit 178a2b7db8bcbc0adf7a9620f0ed08590a5ab22b"
+    },
+    {
+      "id": "INV-04",
+      "titulo": "Cobertura de pedágio completo, parcial e estimado",
+      "regra": "cobertura_pedagio distingue completo, parcial e estimado. Quando há lacunas (parcial ou tarifa nula), total_viagem_rs é null e subtotal_conhecido_rs soma piso_antt_rs com as tarifas confirmadas disponíveis. total_viagem_eh_estimativa sinaliza quando o total fechado depende de estimativa.",
+      "evidencias": [
+        {
+          "ref": "src/frete.js:149-165",
+          "simbolo": "subtotal_conhecido_rs"
+        },
+        {
+          "ref": "src/openapi.js:26-30",
+          "simbolo": "cobertura_pedagio"
+        }
+      ],
+      "origem": "README.md:18; src/frete.js:149-165"
+    },
+    {
+      "id": "INV-05",
+      "titulo": "Distribuição de peso do lote e limite de precisão",
+      "regra": "Informar toneladas exige carga_util_t (HTTP 400 caso contrário). O número de viagens usa divisão teto em BigInt e o custo total do lote é bloqueado com HTTP 422 se exceder Number.MAX_SAFE_INTEGER.",
+      "evidencias": [
+        {
+          "ref": "src/frete.js:40-61",
+          "simbolo": "distribuirPeso"
+        }
+      ],
+      "origem": "README.md:18; src/frete.js:40-61"
+    },
+    {
+      "id": "INV-06",
+      "titulo": "Rejeição de manifesto fixture ou parcial",
+      "regra": "obter() recusa qualquer manifesto cujo esquema seja diferente de 1, fixture diferente de false ou parcial igual a true. Em falha, a REST responde HTTP 503 e o MCP retorna JSON-RPC -32603.",
+      "evidencias": [
+        {
+          "ref": "src/dados.js:15-23",
+          "simbolo": "obter"
+        },
+        {
+          "ref": "test/unidade.test.js:182-188",
+          "simbolo": "fixture"
+        }
+      ],
+      "origem": "README.md:25; src/dados.js:18-20"
+    },
+    {
+      "id": "INV-07",
+      "titulo": "CORS aberto na REST e restrição de Origin no MCP",
+      "regra": "Todas as respostas JSON incluem Access-Control-Allow-Origin: * e X-Content-Type-Options: nosniff. No endpoint /mcp/frete, um cabeçalho Origin presente e diferente de https://transformai.app.br é rejeitado com HTTP 403.",
+      "evidencias": [
+        {
+          "ref": "src/index.js:10-15",
+          "simbolo": "CORS"
+        },
+        {
+          "ref": "src/index.js:51-53",
+          "simbolo": "mcp"
+        }
+      ],
+      "origem": "README.md:14; src/index.js:10-15,51-53"
+    },
+    {
+      "id": "INV-08",
+      "titulo": "Limite de 60 requisições por minuto por IP",
+      "regra": "Exceto em OPTIONS, o Worker aplica o binding LIMITE (namespace_id 30, limit 60, period 60) usando CF-Connecting-IP (ou \"sem-ip\"). Ao exceder, retorna HTTP 429 com Retry-After: 60.",
+      "evidencias": [
+        {
+          "ref": "wrangler.jsonc:12-14",
+          "simbolo": "LIMITE"
+        },
+        {
+          "ref": "src/index.js:121-126",
+          "simbolo": "CF-Connecting-IP"
+        }
+      ],
+      "origem": "README.md:14; wrangler.jsonc:12-14; src/index.js:121-126"
+    },
+    {
+      "id": "INV-09",
+      "titulo": "workers_dev e preview_urls desativados e proteção de assets",
+      "regra": "wrangler.jsonc desativa workers_dev e preview_urls, publica apenas sob rotas de transformai.app.br e configura run_worker_first: true com html_handling: none para impedir acesso direto aos JSONs de dados/.",
+      "evidencias": [
+        {
+          "ref": "wrangler.jsonc:5-11",
+          "simbolo": "workers_dev"
+        },
+        {
+          "ref": "test/unidade.test.js:170-180",
+          "simbolo": "proteção dos assets"
+        }
+      ],
+      "origem": "wrangler.jsonc:5-11; test/unidade.test.js:173"
+    },
+    {
+      "id": "INV-10",
+      "titulo": "Limite de corpo de 16 KiB e rejeição de query duplicada",
+      "regra": "lerJson() interrompe a leitura do stream acima de 16.384 bytes retornando HTTP 413. lerPesquisa() rejeita parâmetros repetidos na URL com HTTP 400.",
+      "evidencias": [
+        {
+          "ref": "src/index.js:9",
+          "simbolo": "MAX_CORPO"
+        },
+        {
+          "ref": "src/index.js:23-45",
+          "simbolo": "lerJson"
+        },
+        {
+          "ref": "src/contrato.js:79-87",
+          "simbolo": "lerPesquisa"
+        }
+      ],
+      "origem": "src/index.js:9,32-35; src/contrato.js:79-87"
+    },
+    {
+      "id": "INV-11",
+      "titulo": "Cache privado no OpenAPI",
+      "regra": "GET /api/v1/frete/openapi.json responde com Cache-Control: private, no-cache.",
+      "evidencias": [
+        {
+          "ref": "src/index.js:137",
+          "simbolo": "private, no-cache"
+        },
+        {
+          "ref": "test/unidade.test.js:155-156",
+          "simbolo": "Cache-Control"
+        }
+      ],
+      "origem": "commit 1c63cab3553714bfd71d0ede1cb0216a52429b26 (PR #1, card #1130)"
+    },
+    {
+      "id": "INV-12",
+      "titulo": "Fonte única de contrato e licenciamento aberto",
+      "regra": "operacoes em src/contrato.js gera as rotas REST, o OpenAPI 3.1 e as 4 ferramentas MCP com os mesmos nomes e schemas. Código sob Apache-2.0 e dados derivados da OpenStreetMap sob ODbL.",
+      "evidencias": [
+        {
+          "ref": "src/contrato.js:9-45",
+          "simbolo": "ferramentas"
+        },
+        {
+          "ref": "src/openapi.js:44-69",
+          "simbolo": "openapi"
+        },
+        {
+          "ref": "README.md:21",
+          "simbolo": "ODbL"
+        }
+      ],
+      "origem": "README.md:21; test/unidade.test.js:154-168"
+    }
+  ],
+  "rotas_rest": [
+    {
+      "metodo": "GET",
+      "caminho": "/api/v1/frete",
+      "operacao": null,
+      "descricao": "Redireciona (HTTP 302) para https://transformai.app.br/api/#frete.",
+      "ref": "src/index.js:130",
+      "simbolo": "Response.redirect"
+    },
+    {
+      "metodo": "GET",
+      "caminho": "/api/v1/frete/openapi.json",
+      "operacao": null,
+      "descricao": "Retorna especificação OpenAPI 3.1.0 com Cache-Control: private, no-cache.",
+      "ref": "src/index.js:137",
+      "simbolo": "openapi"
+    },
+    {
+      "metodo": "OPTIONS",
+      "caminho": "/api/v1/frete/*",
+      "operacao": null,
+      "descricao": "Responde preflight CORS com HTTP 204 sem consumir cota do rate limit.",
+      "ref": "src/index.js:129",
+      "simbolo": "CORS"
+    },
+    {
+      "metodo": "GET",
+      "caminho": "/api/v1/frete/coeficientes",
+      "operacao": "consultar_coeficientes_antt",
+      "descricao": "Lê a Tabela A da ANTT, com ato, vigência e fonte de cada coeficiente.",
+      "entrada": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "tipo_carga": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "description": "Chave da categoria na Tabela A, por exemplo geral."
+          },
+          "eixos": {
+            "type": "integer",
+            "minimum": 2,
+            "maximum": 9,
+            "description": "Quantidade de eixos. A combinação precisa existir na tabela."
+          }
+        },
+        "required": []
+      },
+      "ref": "src/contrato.js:9-39",
+      "simbolo": "consultar_coeficientes_antt"
+    },
+    {
+      "metodo": "GET",
+      "caminho": "/api/v1/frete/municipios",
+      "operacao": "buscar_municipio",
+      "descricao": "Busca sedes municipais por nome, UF ou código IBGE. A lista tem até 30 resultados.",
+      "entrada": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "texto": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 120,
+            "description": "Código IBGE com sete dígitos ou nome do município com UF."
+          },
+          "uf": {
+            "type": "string",
+            "pattern": "^[A-Za-z]{2}$"
+          }
+        },
+        "required": [
+          "texto"
+        ]
+      },
+      "ref": "src/contrato.js:9-39",
+      "simbolo": "buscar_municipio"
+    },
+    {
+      "metodo": "POST",
+      "caminho": "/api/v1/frete/piso",
+      "operacao": "calcular_piso_antt",
+      "descricao": "Calcula o piso de lotação da Tabela A para uma distância informada, sem pedágio. Informe retorno_vazio somente quando a hipótese legal for aplicável.",
+      "entrada": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "km": {
+            "type": "number",
+            "exclusiveMinimum": 0,
+            "maximum": 30000,
+            "multipleOf": 0.001,
+            "description": "Quilômetros, com até três casas decimais."
+          },
+          "tipo_carga": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "description": "Chave da categoria na Tabela A, por exemplo geral."
+          },
+          "eixos": {
+            "type": "integer",
+            "minimum": 2,
+            "maximum": 9,
+            "description": "Quantidade de eixos. A combinação precisa existir na tabela."
+          },
+          "retorno_vazio": {
+            "type": "boolean"
+          },
+          "km_retorno": {
+            "type": "number",
+            "exclusiveMinimum": 0,
+            "maximum": 30000,
+            "multipleOf": 0.001,
+            "description": "Distância da volta. Se omitida com retorno_vazio=true, usa a distância da ida."
+          },
+          "carga_util_t": {
+            "type": "number",
+            "exclusiveMinimum": 0,
+            "maximum": 1000000000,
+            "multipleOf": 0.001,
+            "description": "Capacidade útil informada pelo usuário, em toneladas."
+          },
+          "toneladas": {
+            "type": "number",
+            "exclusiveMinimum": 0,
+            "maximum": 1000000000,
+            "multipleOf": 0.001,
+            "description": "Peso total do lote. Exige carga_util_t para calcular viagens."
+          }
+        },
+        "required": [
+          "km",
+          "tipo_carga",
+          "eixos"
+        ]
+      },
+      "ref": "src/contrato.js:9-39",
+      "simbolo": "calcular_piso_antt"
+    },
+    {
+      "metodo": "POST",
+      "caminho": "/api/v1/frete/simular",
+      "operacao": "simular_frete",
+      "descricao": "Simula custo entre sedes municipais, com método da distância e cobertura do pedágio. O total é parcial quando houver tarifas faltantes.",
+      "entrada": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "origem": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 120,
+            "description": "Código IBGE com sete dígitos ou nome do município com UF."
+          },
+          "destino": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 120,
+            "description": "Código IBGE com sete dígitos ou nome do município com UF."
+          },
+          "tipo_carga": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "description": "Chave da categoria na Tabela A, por exemplo geral.",
+            "default": "geral"
+          },
+          "eixos": {
+            "type": "integer",
+            "minimum": 2,
+            "maximum": 9,
+            "description": "Quantidade de eixos. A combinação precisa existir na tabela.",
+            "default": 6
+          },
+          "carga_util_t": {
+            "type": "number",
+            "exclusiveMinimum": 0,
+            "maximum": 1000000000,
+            "multipleOf": 0.001
+          },
+          "toneladas": {
+            "type": "number",
+            "exclusiveMinimum": 0,
+            "maximum": 1000000000,
+            "multipleOf": 0.001
+          }
+        },
+        "required": [
+          "origem",
+          "destino"
+        ]
+      },
+      "ref": "src/contrato.js:9-39",
+      "simbolo": "simular_frete"
+    }
+  ],
+  "mcp": {
+    "endpoint": "/mcp/frete",
+    "transporte": "Streamable HTTP (JSON-RPC 2.0 sobre POST, sem sessão nem autenticação)",
+    "metodos_http": {
+      "POST": "Processa mensagens JSON-RPC 2.0 (initialize, ping, tools/list, tools/call e notificações com 202).",
+      "OPTIONS": "Responde preflight CORS com HTTP 204.",
+      "GET_html": "Redireciona (HTTP 302) para https://github.com/transformAI-app-br/mcp-frete quando Accept inclui text/html.",
+      "outros": "Retorna HTTP 405 com Allow: POST, OPTIONS."
+    },
+    "restricao_origin": "Se o cabeçalho Origin estiver presente e for diferente de https://transformai.app.br, retorna HTTP 403.",
+    "versoes_protocolo": [
+      "2025-11-25",
+      "2025-06-18",
+      "2025-03-26"
+    ],
+    "server_info": {
+      "name": "transformai-frete",
+      "title": "Frete Rodoviário | transformAI",
+      "version": "0.1.0"
+    },
+    "metodos_jsonrpc": [
+      "initialize",
+      "ping",
+      "tools/list",
+      "tools/call"
+    ],
+    "ref": "src/index.js:51-110",
+    "ferramentas": [
+      {
+        "name": "consultar_coeficientes_antt",
+        "description": "Lê a Tabela A da ANTT, com ato, vigência e fonte de cada coeficiente.",
+        "inputSchema": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "tipo_carga": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64,
+              "description": "Chave da categoria na Tabela A, por exemplo geral."
+            },
+            "eixos": {
+              "type": "integer",
+              "minimum": 2,
+              "maximum": 9,
+              "description": "Quantidade de eixos. A combinação precisa existir na tabela."
+            }
+          },
+          "required": []
+        },
+        "ref": "src/contrato.js:41-45"
+      },
+      {
+        "name": "buscar_municipio",
+        "description": "Busca sedes municipais por nome, UF ou código IBGE. A lista tem até 30 resultados.",
+        "inputSchema": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "texto": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 120,
+              "description": "Código IBGE com sete dígitos ou nome do município com UF."
+            },
+            "uf": {
+              "type": "string",
+              "pattern": "^[A-Za-z]{2}$"
+            }
+          },
+          "required": [
+            "texto"
+          ]
+        },
+        "ref": "src/contrato.js:41-45"
+      },
+      {
+        "name": "calcular_piso_antt",
+        "description": "Calcula o piso de lotação da Tabela A para uma distância informada, sem pedágio. Informe retorno_vazio somente quando a hipótese legal for aplicável.",
+        "inputSchema": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "km": {
+              "type": "number",
+              "exclusiveMinimum": 0,
+              "maximum": 30000,
+              "multipleOf": 0.001,
+              "description": "Quilômetros, com até três casas decimais."
+            },
+            "tipo_carga": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64,
+              "description": "Chave da categoria na Tabela A, por exemplo geral."
+            },
+            "eixos": {
+              "type": "integer",
+              "minimum": 2,
+              "maximum": 9,
+              "description": "Quantidade de eixos. A combinação precisa existir na tabela."
+            },
+            "retorno_vazio": {
+              "type": "boolean"
+            },
+            "km_retorno": {
+              "type": "number",
+              "exclusiveMinimum": 0,
+              "maximum": 30000,
+              "multipleOf": 0.001,
+              "description": "Distância da volta. Se omitida com retorno_vazio=true, usa a distância da ida."
+            },
+            "carga_util_t": {
+              "type": "number",
+              "exclusiveMinimum": 0,
+              "maximum": 1000000000,
+              "multipleOf": 0.001,
+              "description": "Capacidade útil informada pelo usuário, em toneladas."
+            },
+            "toneladas": {
+              "type": "number",
+              "exclusiveMinimum": 0,
+              "maximum": 1000000000,
+              "multipleOf": 0.001,
+              "description": "Peso total do lote. Exige carga_util_t para calcular viagens."
+            }
+          },
+          "required": [
+            "km",
+            "tipo_carga",
+            "eixos"
+          ]
+        },
+        "ref": "src/contrato.js:41-45"
+      },
+      {
+        "name": "simular_frete",
+        "description": "Simula custo entre sedes municipais, com método da distância e cobertura do pedágio. O total é parcial quando houver tarifas faltantes.",
+        "inputSchema": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "origem": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 120,
+              "description": "Código IBGE com sete dígitos ou nome do município com UF."
+            },
+            "destino": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 120,
+              "description": "Código IBGE com sete dígitos ou nome do município com UF."
+            },
+            "tipo_carga": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64,
+              "description": "Chave da categoria na Tabela A, por exemplo geral.",
+              "default": "geral"
+            },
+            "eixos": {
+              "type": "integer",
+              "minimum": 2,
+              "maximum": 9,
+              "description": "Quantidade de eixos. A combinação precisa existir na tabela.",
+              "default": 6
+            },
+            "carga_util_t": {
+              "type": "number",
+              "exclusiveMinimum": 0,
+              "maximum": 1000000000,
+              "multipleOf": 0.001
+            },
+            "toneladas": {
+              "type": "number",
+              "exclusiveMinimum": 0,
+              "maximum": 1000000000,
+              "multipleOf": 0.001
+            }
+          },
+          "required": [
+            "origem",
+            "destino"
+          ]
+        },
+        "ref": "src/contrato.js:41-45"
+      }
+    ]
+  },
+  "bindings_e_ativos": {
+    "worker": "transformai-mcp-frete",
+    "entrypoint": "src/index.js",
+    "compatibility_date": "2026-11-30",
+    "workers_dev": false,
+    "preview_urls": false,
+    "observability_enabled": true,
+    "rotas_cloudflare": [
+      {
+        "pattern": "transformai.app.br/api/v1/frete*",
+        "zone_name": "transformai.app.br"
+      },
+      {
+        "pattern": "transformai.app.br/mcp/frete*",
+        "zone_name": "transformai.app.br"
+      }
+    ],
+    "assets": {
+      "binding": "DADOS",
+      "directory": "./dados",
+      "run_worker_first": true,
+      "html_handling": "none",
+      "versao_dados": "2026-11-30-r1",
+      "data_referencia": "2026-11-30",
+      "fontes_total": 19,
+      "contagens": {
+        "indisponiveis": {
+          "limite_de_tempo": 174,
+          "sem_trajeto_no_grafo": 129
+        },
+        "municipios": 5570,
+        "pares_alvo": 1722,
+        "polos": 42,
+        "pontos_com_alguma_tarifa_publicada": 138,
+        "porticos_base_complementar_sem_geometria": 84,
+        "porticos_oficiais": 61,
+        "pracas_catalogadas": 397,
+        "rotas": 1419
+      },
+      "arquivos": {
+        "antt.json": {
+          "bytes": 8802,
+          "sha256": "40ac4d1eb9c9a713ad44fc5bc6554f05c74fbcfe1a242723100c3147397614ad"
+        },
+        "calibracao.json": {
+          "bytes": 7580,
+          "sha256": "7b513e1fde7ae6918879623264487fbd12f5c40a85741571ba8ffaa432aa6868"
+        },
+        "municipios.json": {
+          "bytes": 1129024,
+          "sha256": "71da85c0be06f19d1f32c284d81f52a4b65264b14a3934e0616c2616950310b6"
+        },
+        "rotas.json": {
+          "bytes": 7844565,
+          "sha256": "5cd9d7302e3a048b0a98d86c99d3d9aff72718d9f6f08998150da0de0b8b5e10"
+        }
+      }
+    },
+    "ratelimits": [
+      {
+        "name": "LIMITE",
+        "namespace_id": "30",
+        "limit": 60,
+        "period": 60
+      }
+    ],
+    "ref": "wrangler.jsonc:1-16"
+  },
+  "scripts_e_workflows": {
+    "package_scripts": [
+      {
+        "nome": "test",
+        "comando": "node --test test/*.test.js",
+        "ref": "package.json:8"
+      }
+    ],
+    "engines": {
+      "node": ">=22",
+      "ref": "package.json:7"
+    },
+    "dependencias_npm_runtime": [],
+    "workflows": [
+      {
+        "arquivo": ".github/workflows/ci.yml",
+        "nome": "CI",
+        "gatilhos": [
+          "push (main)",
+          "pull_request"
+        ],
+        "job": "validar",
+        "passos": [
+          "npm test",
+          "npx --yes wrangler@4.166.0 deploy --dry-run"
+        ],
+        "ref": ".github/workflows/ci.yml:1-17"
+      }
+    ]
+  },
+  "cobertura_auditoria": {
+    "criterio": "Inclui todo o código-fonte, testes, configuração, workflow e documentação (13 arquivos). Exclui os 5 JSONs minificados de dados/ (9,02 MB), gerados pelo pipeline externo blueprints/pipelines/frete e validados por SHA-256.",
+    "total_versionados": {
+      "arquivos": 18,
+      "linhas_lf": 1060,
+      "bytes_lf": 9076630,
+      "caracteres_lf": 9066302
+    },
+    "incluidos": {
+      "arquivos": 13,
+      "linhas_lf": 1055,
+      "bytes_lf": 54655,
+      "caracteres_lf": 54436,
+      "lista": [
+        ".gitattributes",
+        ".github/workflows/ci.yml",
+        ".gitignore",
+        "LICENSE",
+        "README.md",
+        "package.json",
+        "src/contrato.js",
+        "src/dados.js",
+        "src/frete.js",
+        "src/index.js",
+        "src/openapi.js",
+        "test/unidade.test.js",
+        "wrangler.jsonc"
+      ]
+    },
+    "excluidos": {
+      "arquivos": 5,
+      "linhas_lf": 5,
+      "bytes_lf": 9021975,
+      "caracteres_lf": 9011866,
+      "lista": [
+        {
+          "arquivo": "dados/antt.json",
+          "linhas_lf": 1,
+          "bytes_lf": 8802,
+          "caracteres_lf": 8769,
+          "motivo": "Artefato de dados públicos gerado pelo pipeline externo blueprints/pipelines/frete e validado por SHA-256."
+        },
+        {
+          "arquivo": "dados/calibracao.json",
+          "linhas_lf": 1,
+          "bytes_lf": 7580,
+          "caracteres_lf": 7580,
+          "motivo": "Artefato de dados públicos gerado pelo pipeline externo blueprints/pipelines/frete e validado por SHA-256."
+        },
+        {
+          "arquivo": "dados/manifesto.json",
+          "linhas_lf": 1,
+          "bytes_lf": 32004,
+          "caracteres_lf": 31968,
+          "motivo": "Artefato de metadados e hashes do pacote de dados publicado pelo pipeline externo."
+        },
+        {
+          "arquivo": "dados/municipios.json",
+          "linhas_lf": 1,
+          "bytes_lf": 1129024,
+          "caracteres_lf": 1126178,
+          "motivo": "Artefato de dados públicos minificado (1,13 MB) gerado pelo pipeline externo e validado por SHA-256."
+        },
+        {
+          "arquivo": "dados/rotas.json",
+          "linhas_lf": 1,
+          "bytes_lf": 7844565,
+          "caracteres_lf": 7837371,
+          "motivo": "Artefato de dados públicos minificado (7,84 MB) gerado pelo pipeline externo e validado por SHA-256."
+        }
+      ]
+    }
+  },
+  "inventario": [
+    {
+      "arquivo": ".gitattributes",
+      "categoria": "configuracao",
+      "incluido_auditoria": true,
+      "entradas": [
+        "Atributos de caminho do Git"
+      ],
+      "saidas": [
+        "Regra -text para dados/*.json"
+      ],
+      "o_que_faz": "Desativa normalização de fim de linha pelo Git nos JSONs de dados/.",
+      "por_que": "Preservar bytes exatos dos JSONs para bater com o SHA-256 validado em test/unidade.test.js.",
+      "origem_por_que": "commit 1857c623a7b8929d4f6ed47ea38d5410ee59b830; test/unidade.test.js:214-219",
+      "simbolos": [
+        {
+          "nome": "dados/*.json -text",
+          "ref": ".gitattributes:1",
+          "o_que_faz": "Marca artefatos JSON em dados/ como binários para o Git."
+        }
+      ],
+      "linhas_lf": 1,
+      "bytes_lf": 19,
+      "caracteres_lf": 19,
+      "dependencias": []
+    },
+    {
+      "arquivo": ".github/workflows/ci.yml",
+      "categoria": "workflow",
+      "incluido_auditoria": true,
+      "entradas": [
+        "Eventos push na branch main e pull_request"
+      ],
+      "saidas": [
+        "Execução de npm test e wrangler deploy --dry-run em Node 22"
+      ],
+      "o_que_faz": "Define o fluxo de validação automatizada no GitHub Actions com Node 22.",
+      "por_que": "Executar a suíte de testes unitários e o dry-run do Cloudflare Worker a cada alteração.",
+      "origem_por_que": "commit 1857c623a7b8929d4f6ed47ea38d5410ee59b830; README.md:27-30",
+      "simbolos": [
+        {
+          "nome": "validar",
+          "ref": ".github/workflows/ci.yml:9-17",
+          "o_que_faz": "Job que instala Node 22, roda npm test e wrangler@4.166.0 deploy --dry-run."
+        }
+      ],
+      "linhas_lf": 17,
+      "bytes_lf": 305,
+      "caracteres_lf": 305,
+      "dependencias": []
+    },
+    {
+      "arquivo": ".gitignore",
+      "categoria": "configuracao",
+      "incluido_auditoria": true,
+      "entradas": [
+        "Lista de caminhos locais ignorados pelo Git"
+      ],
+      "saidas": [
+        "Exclusão de node_modules/, .wrangler/, .dev.vars, .env e coverage/"
+      ],
+      "o_que_faz": "Impede o versionamento de dependências locais, estado do Wrangler, variáveis locais e cobertura.",
+      "por_que": "motivo não registrado",
+      "origem_por_que": "motivo não registrado",
+      "simbolos": [
+        {
+          "nome": ".dev.vars",
+          "ref": ".gitignore:3",
+          "o_que_faz": "Ignora segredos locais de desenvolvimento do Wrangler."
+        }
+      ],
+      "linhas_lf": 5,
+      "bytes_lf": 50,
+      "caracteres_lf": 50,
+      "dependencias": []
+    },
+    {
+      "arquivo": "LICENSE",
+      "categoria": "documentacao",
+      "incluido_auditoria": true,
+      "entradas": [
+        "Texto padrão da licença Apache 2.0"
+      ],
+      "saidas": [
+        "Licenciamento Apache-2.0 com copyright 2026 transformAI"
+      ],
+      "o_que_faz": "Licencia o código-fonte do servidor sob Apache License 2.0.",
+      "por_que": "Atender ao licenciamento aberto declarado em package.json e README.md.",
+      "origem_por_que": "package.json:6; README.md:21",
+      "simbolos": [
+        {
+          "nome": "Apache License",
+          "ref": "LICENSE:1-4",
+          "o_que_faz": "Cabeçalho da Apache License Version 2.0."
+        },
+        {
+          "nome": "Copyright 2026 transformAI",
+          "ref": "LICENSE:189-201",
+          "o_que_faz": "Aviso de direitos autorais do projeto."
+        }
+      ],
+      "linhas_lf": 201,
+      "bytes_lf": 11341,
+      "caracteres_lf": 11341,
+      "dependencias": []
+    },
+    {
+      "arquivo": "README.md",
+      "categoria": "documentacao",
+      "incluido_auditoria": true,
+      "entradas": [
+        "Documentação pública do serviço"
+      ],
+      "saidas": [
+        "Guia de rotas REST, ferramentas MCP, regras da ANTT, licenças e comandos de validação"
+      ],
+      "o_que_faz": "Documenta interfaces REST e MCP, interpretação dos resultados, procedência, licenças e reprodução.",
+      "por_que": "Explicar o contrato público do TAI-BP-003 e a interpretação correta de piso, retorno vazio e pedágio.",
+      "origem_por_que": "README.md:1-30; commit 1857c623a7b8929d4f6ed47ea38d5410ee59b830",
+      "simbolos": [
+        {
+          "nome": "Interfaces",
+          "ref": "README.md:5-14",
+          "o_que_faz": "Mapeia rotas REST, ferramentas MCP, OpenAPI, CORS e limite de 60 req/min."
+        },
+        {
+          "nome": "Como interpretar um resultado",
+          "ref": "README.md:16-21",
+          "o_que_faz": "Documenta Tabela A, retorno vazio, rota_exata, estimativa_calibrada e cobertura_pedagio."
+        },
+        {
+          "nome": "Reprodução",
+          "ref": "README.md:23-30",
+          "o_que_faz": "Documenta origem dos dados em blueprints/pipelines/frete, rejeição de fixture e comandos."
+        }
+      ],
+      "linhas_lf": 30,
+      "bytes_lf": 2963,
+      "caracteres_lf": 2905,
+      "dependencias": []
+    },
+    {
+      "arquivo": "dados/antt.json",
+      "categoria": "dados",
+      "incluido_auditoria": false,
+      "motivo_exclusao": "Artefato de dados públicos gerado pelo pipeline externo blueprints/pipelines/frete e validado por SHA-256.",
+      "entradas": [
+        "Edição 2026-11-30-r1 da Tabela A da ANTT (Portaria SUROC nº 22/2026)"
+      ],
+      "saidas": [
+        "12 tipos de carga e 78 coeficientes CCD/CC para eixos 2, 3, 4, 5, 6, 7 e 9"
+      ],
+      "o_que_faz": "Armazena os coeficientes oficiais da Tabela A da ANTT servidos em /coeficientes, /piso e /simular.",
+      "por_que": "Servir coeficientes estáticos auditáveis sem consultar fontes externas durante o atendimento.",
+      "origem_por_que": "README.md:3,25; commit 1158575bb32d32465b963745c1abd32046f49709",
+      "simbolos": [
+        {
+          "nome": "coeficientes",
+          "ref": "dados/antt.json:1",
+          "o_que_faz": "Vetor JSON minificado com 78 combinações de tipo_carga e eixos."
+        }
+      ],
+      "linhas_lf": 1,
+      "bytes_lf": 8802,
+      "caracteres_lf": 8769,
+      "dependencias": []
+    },
+    {
+      "arquivo": "dados/calibracao.json",
+      "categoria": "dados",
+      "incluido_auditoria": false,
+      "motivo_exclusao": "Artefato de dados públicos gerado pelo pipeline externo blueprints/pipelines/frete e validado por SHA-256.",
+      "entradas": [
+        "Fatores de calibração calculados sobre a matriz de rotas da edição 2026-11-30-r1"
+      ],
+      "saidas": [
+        "Fator geral (1,2585; P90 0,09817; n=1122; n_teste=291) e 25 corredores regionais"
+      ],
+      "o_que_faz": "Fornece fatores de conversão geodésica-rodoviária, faixa de treino e erro P90 para estimativa_calibrada.",
+      "por_que": "Permitir estimativa calibrada transparente quando o par de municípios não está na matriz de rotas exatas.",
+      "origem_por_que": "README.md:17; commit 1158575bb32d32465b963745c1abd32046f49709",
+      "simbolos": [
+        {
+          "nome": "por_corredor",
+          "ref": "dados/calibracao.json:1",
+          "o_que_faz": "Mapa JSON minificado com 25 corredores direcionais entre as 5 regiões."
+        }
+      ],
+      "linhas_lf": 1,
+      "bytes_lf": 7580,
+      "caracteres_lf": 7580,
+      "dependencias": []
+    },
+    {
+      "arquivo": "dados/manifesto.json",
+      "categoria": "dados",
+      "incluido_auditoria": false,
+      "motivo_exclusao": "Artefato de metadados e hashes do pacote de dados publicado pelo pipeline externo.",
+      "entradas": [
+        "Metadados da publicação 2026-11-30-r1"
+      ],
+      "saidas": [
+        "Versão, hashes SHA-256 e bytes dos 4 artefatos, 19 fontes, contagens e flags fixture/parcial"
+      ],
+      "o_que_faz": "Identifica versão, procedência das 19 fontes, integridade dos 4 JSONs e habilitação para produção.",
+      "por_que": "Garantir procedência auditável e impedir publicação ou atendimento com dados fixture ou parciais.",
+      "origem_por_que": "README.md:25; src/dados.js:18-20; commit 1158575bb32d32465b963745c1abd32046f49709",
+      "simbolos": [
+        {
+          "nome": "2026-11-30-r1",
+          "ref": "dados/manifesto.json:1",
+          "o_que_faz": "Identificador da versão pública ativa no manifesto JSON."
+        }
+      ],
+      "linhas_lf": 1,
+      "bytes_lf": 32004,
+      "caracteres_lf": 31968,
+      "dependencias": []
+    },
+    {
+      "arquivo": "dados/municipios.json",
+      "categoria": "dados",
+      "incluido_auditoria": false,
+      "motivo_exclusao": "Artefato de dados públicos minificado (1,13 MB) gerado pelo pipeline externo e validado por SHA-256.",
+      "entradas": [
+        "Cadastro de localidades do IBGE da edição 2026-11-30-r1"
+      ],
+      "saidas": [
+        "5.570 sedes municipais em 27 UFs com apelidos e coordenadas, mais 1 registro excluído (Fernando de Noronha)"
+      ],
+      "o_que_faz": "Base estática de sedes municipais usada por buscar_municipio e simular_frete.",
+      "por_que": "Resolver nomes, apelidos, UFs e códigos IBGE de 7 dígitos sem chamadas externas em tempo de execução.",
+      "origem_por_que": "README.md:3,10; commit 1158575bb32d32465b963745c1abd32046f49709",
+      "simbolos": [
+        {
+          "nome": "municipios",
+          "ref": "dados/municipios.json:1",
+          "o_que_faz": "Vetor JSON minificado com 5.570 sedes municipais."
+        }
+      ],
+      "linhas_lf": 1,
+      "bytes_lf": 1129024,
+      "caracteres_lf": 1126178,
+      "dependencias": []
+    },
+    {
+      "arquivo": "dados/rotas.json",
+      "categoria": "dados",
+      "incluido_auditoria": false,
+      "motivo_exclusao": "Artefato de dados públicos minificado (7,84 MB) gerado pelo pipeline externo e validado por SHA-256.",
+      "entradas": [
+        "Matriz rodoviária BRouter/OSM e tarifas de pedágio da edição 2026-11-30-r1"
+      ],
+      "saidas": [
+        "42 polos, 1.419 rotas direcionais calculadas e 303 pares indisponíveis (1.722 pares alvo)"
+      ],
+      "o_que_faz": "Armazena distâncias exatas, praças, cobertura e tarifas de pedágio por eixo entre os 42 polos.",
+      "por_que": "Atender simulações de rota_exata no Worker sem depender de roteador em tempo de execução.",
+      "origem_por_que": "README.md:3,17; commit 1158575bb32d32465b963745c1abd32046f49709",
+      "simbolos": [
+        {
+          "nome": "indisponiveis",
+          "ref": "dados/rotas.json:1",
+          "o_que_faz": "Mapa JSON minificado com 303 pares sem rota calculada e respectivos motivos."
+        }
+      ],
+      "linhas_lf": 1,
+      "bytes_lf": 7844565,
+      "caracteres_lf": 7837371,
+      "dependencias": []
+    },
+    {
+      "arquivo": "package.json",
+      "categoria": "configuracao",
+      "incluido_auditoria": true,
+      "entradas": [
+        "Metadados do pacote ESM Node.js"
+      ],
+      "saidas": [
+        "Script npm test e requisito engines.node >=22"
+      ],
+      "o_que_faz": "Define nome, versão 0.1.0, módulo ESM, licença Apache-2.0, Node >=22 e comando de teste nativo.",
+      "por_que": "Rodar testes com node:test sem dependências npm de runtime.",
+      "origem_por_que": "package.json:1-9; commit 1857c623a7b8929d4f6ed47ea38d5410ee59b830",
+      "simbolos": [
+        {
+          "nome": "transformai-mcp-frete",
+          "ref": "package.json:2",
+          "o_que_faz": "Nome do pacote."
+        },
+        {
+          "nome": "node --test test/*.test.js",
+          "ref": "package.json:8",
+          "o_que_faz": "Script npm test."
+        }
+      ],
+      "linhas_lf": 9,
+      "bytes_lf": 214,
+      "caracteres_lf": 214,
+      "dependencias": []
+    },
+    {
+      "arquivo": "src/contrato.js",
+      "categoria": "codigo",
+      "incluido_auditoria": true,
+      "entradas": [
+        "Parâmetros JSON ou URLSearchParams de cada operação"
+      ],
+      "saidas": [
+        "Catálogo operacoes, lista ferramentas MCP, classe ErroEntrada, validarEntrada e lerPesquisa"
+      ],
+      "o_que_faz": "Centraliza os esquemas das 4 operações, converte para ferramentas MCP e valida entradas REST/MCP.",
+      "por_que": "Garantir uma única definição de nomes, descrições e validações compartilhada por REST, OpenAPI e MCP.",
+      "origem_por_que": "test/unidade.test.js:154-168; commit 1857c623a7b8929d4f6ed47ea38d5410ee59b830",
+      "simbolos": [
+        {
+          "nome": "esquema",
+          "ref": "src/contrato.js:7",
+          "o_que_faz": "Cria esquema JSON object com additionalProperties: false."
+        },
+        {
+          "nome": "operacoes",
+          "ref": "src/contrato.js:9-39",
+          "o_que_faz": "Declara as 4 operações (rota, método HTTP, descrição e schema de entrada)."
+        },
+        {
+          "nome": "ferramentas",
+          "ref": "src/contrato.js:41-45",
+          "o_que_faz": "Projeta operacoes no formato MCP (name, description, inputSchema)."
+        },
+        {
+          "nome": "ErroEntrada",
+          "ref": "src/contrato.js:47-53",
+          "o_que_faz": "Erro de domínio/validação com status HTTP e detalhes opcionais."
+        },
+        {
+          "nome": "validarEntrada",
+          "ref": "src/contrato.js:55-77",
+          "o_que_faz": "Valida obrigatórios, campos desconhecidos, tipos, faixas, padrões e até 3 casas decimais."
+        },
+        {
+          "nome": "lerPesquisa",
+          "ref": "src/contrato.js:79-87",
+          "o_que_faz": "Extrai query params rejeitando duplicatas e convertendo inteiros numéricos."
+        }
+      ],
+      "linhas_lf": 87,
+      "bytes_lf": 4634,
+      "caracteres_lf": 4601,
+      "dependencias": []
+    },
+    {
+      "arquivo": "src/dados.js",
+      "categoria": "codigo",
+      "incluido_auditoria": true,
+      "entradas": [
+        "env.DADOS (Workers Static Assets) e nome da operação"
+      ],
+      "saidas": [
+        "Objeto contendo manifesto e apenas os JSONs exigidos pela operação"
+      ],
+      "o_que_faz": "Carrega JSONs estáticos sob demanda via binding DADOS, valida o manifesto e mantém cache em memória.",
+      "por_que": "Evitar carga desnecessária de dados grandes em consultas simples e recusar fixture ou pacote parcial.",
+      "origem_por_que": "README.md:25; test/unidade.test.js:182-201; commit 1857c623a7b8929d4f6ed47ea38d5410ee59b830",
+      "simbolos": [
+        {
+          "nome": "porOperacao",
+          "ref": "src/dados.js:1-6",
+          "o_que_faz": "Mapeia quais artefatos JSON cada uma das 4 operações precisa ler."
+        },
+        {
+          "nome": "publicados",
+          "ref": "src/dados.js:7",
+          "o_que_faz": "Cache Map em memória por instância do Worker."
+        },
+        {
+          "nome": "lerJson",
+          "ref": "src/dados.js:9-13",
+          "o_que_faz": "Busca /<nome>.json no binding env.DADOS e faz parse JSON."
+        },
+        {
+          "nome": "obter",
+          "ref": "src/dados.js:15-23",
+          "o_que_faz": "Lê do cache ou do binding e rejeita manifesto com esquema != 1, fixture != false ou parcial === true."
+        },
+        {
+          "nome": "dadosPublicados",
+          "ref": "src/dados.js:25-29",
+          "o_que_faz": "Carrega manifesto e os artefatos da operação em paralelo."
+        }
+      ],
+      "linhas_lf": 29,
+      "bytes_lf": 1140,
+      "caracteres_lf": 1134,
+      "dependencias": []
+    },
+    {
+      "arquivo": "src/frete.js",
+      "categoria": "codigo",
+      "incluido_auditoria": true,
+      "entradas": [
+        "Entrada validada e pacote de dados publicados"
+      ],
+      "saidas": [
+        "Mapa executar com as 4 funções de domínio (coeficientes, busca, piso e simulação)"
+      ],
+      "o_que_faz": "Implementa cálculo da Tabela A com BigInt, retorno vazio, distribuição de peso, busca de municípios e simulação de frete.",
+      "por_que": "Calcular pisos sem erro de ponto flutuante, resolver homônimos sem adivinhação e separar rota exata de estimativa calibrada.",
+      "origem_por_que": "README.md:16-19; commit 1857c623a7b8929d4f6ed47ea38d5410ee59b830; commit 178a2b7db8bcbc0adf7a9620f0ed08590a5ab22b",
+      "simbolos": [
+        {
+          "nome": "normalizar",
+          "ref": "src/frete.js:5-6",
+          "o_que_faz": "Remove acentos e pontuação para comparação textual insensível a caixa."
+        },
+        {
+          "nome": "arredondarDiv",
+          "ref": "src/frete.js:10",
+          "o_que_faz": "Realiza divisão inteira em BigInt com arredondamento meio para cima."
+        },
+        {
+          "nome": "coeficientes",
+          "ref": "src/frete.js:12-21",
+          "o_que_faz": "Filtra coeficientes da Tabela A por tipo_carga e eixos."
+        },
+        {
+          "nome": "valoresPiso",
+          "ref": "src/frete.js:23-38",
+          "o_que_faz": "Calcula CCD*km+CC e retorno vazio 0,92*CCD*km_retorno em centavos."
+        },
+        {
+          "nome": "distribuirPeso",
+          "ref": "src/frete.js:40-61",
+          "o_que_faz": "Calcula viagens, total do lote e custo por tonelada com trava de precisão."
+        },
+        {
+          "nome": "recorte",
+          "ref": "src/frete.js:63-71",
+          "o_que_faz": "Separa termo de busca e sigla de UF validando divergências."
+        },
+        {
+          "nome": "pesquisa",
+          "ref": "src/frete.js:73-81",
+          "o_que_faz": "Busca municípios por código IBGE, nome exato, apelido ou substring."
+        },
+        {
+          "nome": "atribuirOrigem",
+          "ref": "src/frete.js:83-85",
+          "o_que_faz": "Anexa metadados completos da fonte do manifesto ao município."
+        },
+        {
+          "nome": "resolver",
+          "ref": "src/frete.js:87-93",
+          "o_que_faz": "Resolve município único ou falha com 422 (ambíguo) / 404 (inexistente)."
+        },
+        {
+          "nome": "distanciaGeodesica",
+          "ref": "src/frete.js:95-102",
+          "o_que_faz": "Calcula distância geodésica em km pela fórmula de Haversine."
+        },
+        {
+          "nome": "estimar",
+          "ref": "src/frete.js:104-131",
+          "o_que_faz": "Aplica calibração por corredor ou geral, sinalizando extrapolação e pendências."
+        },
+        {
+          "nome": "simular",
+          "ref": "src/frete.js:133-169",
+          "o_que_faz": "Orquestra origem, destino, rota exata ou estimada, piso, pedágio, subtotal e lote."
+        },
+        {
+          "nome": "executar",
+          "ref": "src/frete.js:171-185",
+          "o_que_faz": "Exporta os 4 executores indexados pelo nome da operação."
+        }
+      ],
+      "linhas_lf": 185,
+      "bytes_lf": 9106,
+      "caracteres_lf": 9077,
+      "dependencias": [
+        "./contrato.js"
+      ]
+    },
+    {
+      "arquivo": "src/index.js",
+      "categoria": "codigo",
+      "incluido_auditoria": true,
+      "entradas": [
+        "Request HTTP e env (DADOS, LIMITE) do Cloudflare Worker"
+      ],
+      "saidas": [
+        "Response JSON REST, OpenAPI, redirecionamento ou resposta JSON-RPC 2.0 MCP"
+      ],
+      "o_que_faz": "Implementa o entrypoint do Worker com roteamento REST e MCP, CORS, rate limit, limite de 16 KiB e tratamento de erros.",
+      "por_que": "Expor API REST aberta e MCP Streamable HTTP com proteção de origem, limite por IP e cache privado no OpenAPI.",
+      "origem_por_que": "README.md:14; commit 1857c623a7b8929d4f6ed47ea38d5410ee59b830; commit 1c63cab3553714bfd71d0ede1cb0216a52429b26",
+      "simbolos": [
+        {
+          "nome": "VERSOES",
+          "ref": "src/index.js:8",
+          "o_que_faz": "Lista versões suportadas do protocolo MCP (2025-11-25, 2025-06-18, 2025-03-26)."
+        },
+        {
+          "nome": "MAX_CORPO",
+          "ref": "src/index.js:9",
+          "o_que_faz": "Limita o corpo JSON recebido a 16.384 bytes (16 KiB)."
+        },
+        {
+          "nome": "CORS",
+          "ref": "src/index.js:10-15",
+          "o_que_faz": "Define cabeçalhos CORS abertos e X-Content-Type-Options: nosniff."
+        },
+        {
+          "nome": "json",
+          "ref": "src/index.js:17-21",
+          "o_que_faz": "Serializa resposta JSON com headers padrão."
+        },
+        {
+          "nome": "lerJson",
+          "ref": "src/index.js:23-45",
+          "o_que_faz": "Lê stream do corpo aplicando limite de 16 KiB e faz JSON.parse."
+        },
+        {
+          "nome": "erroRpc",
+          "ref": "src/index.js:47-49",
+          "o_que_faz": "Formata resposta de erro JSON-RPC 2.0."
+        },
+        {
+          "nome": "mcp",
+          "ref": "src/index.js:51-110",
+          "o_que_faz": "Processa /mcp/frete (Origin, OPTIONS, GET redirect, initialize, ping, tools/list, tools/call)."
+        },
+        {
+          "nome": "criarApp",
+          "ref": "src/index.js:112-149",
+          "o_que_faz": "Cria o handler fetch injetável para produção e testes."
+        },
+        {
+          "nome": "default",
+          "ref": "src/index.js:151",
+          "o_que_faz": "Exporta a instância padrão do Cloudflare Worker."
+        }
+      ],
+      "linhas_lf": 151,
+      "bytes_lf": 6584,
+      "caracteres_lf": 6564,
+      "dependencias": [
+        "./contrato.js",
+        "./dados.js",
+        "./frete.js",
+        "./openapi.js"
+      ]
+    },
+    {
+      "arquivo": "src/openapi.js",
+      "categoria": "codigo",
+      "incluido_auditoria": true,
+      "entradas": [
+        "Catálogo operacoes importado de src/contrato.js"
+      ],
+      "saidas": [
+        "Objeto openapi conforme OpenAPI 3.1.0"
+      ],
+      "o_que_faz": "Gera a especificação OpenAPI 3.1.0 das 4 rotas REST e seus esquemas de entrada e saída.",
+      "por_que": "Manter documentação OpenAPI sincronizada com os mesmos esquemas usados na validação e no MCP.",
+      "origem_por_que": "README.md:14; test/unidade.test.js:154-168; commit 178a2b7db8bcbc0adf7a9620f0ed08590a5ab22b",
+      "simbolos": [
+        {
+          "nome": "simulacao",
+          "ref": "src/openapi.js:24-33",
+          "o_que_faz": "Define o schema de resposta da operação simular_frete."
+        },
+        {
+          "nome": "resultados",
+          "ref": "src/openapi.js:35-40",
+          "o_que_faz": "Agrupa os schemas de saída 200 das 4 operações."
+        },
+        {
+          "nome": "openapi",
+          "ref": "src/openapi.js:44-69",
+          "o_que_faz": "Exporta o documento OpenAPI 3.1.0 servido em /api/v1/frete/openapi.json."
+        }
+      ],
+      "linhas_lf": 69,
+      "bytes_lf": 3758,
+      "caracteres_lf": 3737,
+      "dependencias": [
+        "./contrato.js"
+      ]
+    },
+    {
+      "arquivo": "test/unidade.test.js",
+      "categoria": "teste",
+      "incluido_auditoria": true,
+      "entradas": [
+        "Worker, criarApp, fixtures locais e artefatos reais em dados/*.json"
+      ],
+      "saidas": [
+        "24 casos de teste unitário e de integridade do pacote versionado"
+      ],
+      "o_que_faz": "Testa os 12 coeficientes de referência, retorno vazio, pedágio parcial/completo, calibração, homônimos, erros, OpenAPI, MCP, rate limit, rejeição de fixture e integridade SHA-256 do pacote real.",
+      "por_que": "Validar exatidão matemática, invariantes de domínio e integridade dos dados versionados sem rede.",
+      "origem_por_que": "README.md:25-30; commits 1857c623, 178a2b7d, 1158575b e 1c63cab3",
+      "simbolos": [
+        {
+          "nome": "referencias",
+          "ref": "test/unidade.test.js:8-21",
+          "o_que_faz": "Vetor com os 12 coeficientes oficiais de 6 eixos da Portaria SUROC 22/2026 a 812,345 km."
+        },
+        {
+          "nome": "dados",
+          "ref": "test/unidade.test.js:40-60",
+          "o_que_faz": "Fixture local controlada para testes determinísticos de domínio e contrato."
+        },
+        {
+          "nome": "req",
+          "ref": "test/unidade.test.js:63-67",
+          "o_que_faz": "Constrói objetos Request para chamadas REST e MCP nos testes."
+        }
+      ],
+      "linhas_lf": 255,
+      "bytes_lf": 13933,
+      "caracteres_lf": 13881,
+      "dependencias": [
+        "node:assert/strict",
+        "node:crypto",
+        "node:fs/promises",
+        "node:test",
+        "../src/index.js"
+      ]
+    },
+    {
+      "arquivo": "wrangler.jsonc",
+      "categoria": "configuracao",
+      "incluido_auditoria": true,
+      "entradas": [
+        "Configuração de deploy do Cloudflare Workers"
+      ],
+      "saidas": [
+        "Rotas de produção, binding DADOS, ratelimit LIMITE e flags de segurança"
+      ],
+      "o_que_faz": "Configura o Worker transformai-mcp-frete, rotas em transformai.app.br, assets ./dados, rate limit 60/min e observabilidade.",
+      "por_que": "Publicar o serviço sob domínio próprio com workers_dev e preview_urls desativados e assets protegidos pelo Worker.",
+      "origem_por_que": "wrangler.jsonc:1-16; commit 1857c623a7b8929d4f6ed47ea38d5410ee59b830",
+      "simbolos": [
+        {
+          "nome": "workers_dev",
+          "ref": "wrangler.jsonc:5",
+          "o_que_faz": "Desativa exposição pública em *.workers.dev."
+        },
+        {
+          "nome": "preview_urls",
+          "ref": "wrangler.jsonc:6",
+          "o_que_faz": "Desativa URLs de preview públicas."
+        },
+        {
+          "nome": "DADOS",
+          "ref": "wrangler.jsonc:11",
+          "o_que_faz": "Binding de assets estáticos ./dados com run_worker_first: true e html_handling: none."
+        },
+        {
+          "nome": "LIMITE",
+          "ref": "wrangler.jsonc:13",
+          "o_que_faz": "Rate limit de 60 requisições por 60 segundos (namespace_id 30)."
+        }
+      ],
+      "linhas_lf": 16,
+      "bytes_lf": 608,
+      "caracteres_lf": 608,
+      "dependencias": []
+    }
+  ],
+  "changelog": {
+    "origem": "git log HEAD (1c63cab)",
+    "total_commits": 4,
+    "arquivos_retirados": [],
+    "funcoes_retiradas": [],
+    "entradas": [
+      {
+        "sha": "1c63cab3553714bfd71d0ede1cb0216a52429b26",
+        "sha_curto": "1c63cab",
+        "pais": [
+          "1158575bb32d32465b963745c1abd32046f49709"
+        ],
+        "data": "2026-12-07T14:25:33-03:00",
+        "autor": "e-plo",
+        "titulo": "Aplica cache privado ao OpenAPI de frete (#1130) (#1)",
+        "tipo_commit": "squash_merge",
+        "pr": 1,
+        "card_kanban": 1130,
+        "referencias_issue_ou_blueprint": [],
+        "arquivos_alterados": [
+          "src/index.js",
+          "test/unidade.test.js"
+        ],
+        "arquivos_retirados": [],
+        "funcoes_retiradas": [],
+        "resumo": "Altera Cache-Control de /api/v1/frete/openapi.json de \"public, max-age=3600\" para \"private, no-cache\" e valida o cabeçalho no teste unitário."
+      },
+      {
+        "sha": "1158575bb32d32465b963745c1abd32046f49709",
+        "sha_curto": "1158575",
+        "pais": [
+          "178a2b7db8bcbc0adf7a9620f0ed08590a5ab22b"
+        ],
+        "data": "2026-11-30T23:03:31-03:00",
+        "autor": "e-plo",
+        "titulo": "Versiona a edição pública de frete rodoviário 2026-11-30 (#17)",
+        "tipo_commit": "commit_direto",
+        "pr": null,
+        "card_kanban": null,
+        "referencias_issue_ou_blueprint": [
+          "#17"
+        ],
+        "arquivos_alterados": [
+          "dados/antt.json",
+          "dados/calibracao.json",
+          "dados/manifesto.json",
+          "dados/municipios.json",
+          "dados/rotas.json",
+          "test/unidade.test.js"
+        ],
+        "arquivos_retirados": [],
+        "funcoes_retiradas": [],
+        "resumo": "Adiciona os 5 artefatos da edição pública 2026-11-30-r1 e amplia test/unidade.test.js com verificação fim a fim de São Paulo-SP a Goiânia-GO (REST e MCP)."
+      },
+      {
+        "sha": "178a2b7db8bcbc0adf7a9620f0ed08590a5ab22b",
+        "sha_curto": "178a2b7",
+        "pais": [
+          "1857c623a7b8929d4f6ed47ea38d5410ee59b830"
+        ],
+        "data": "2026-11-30T15:33:30-03:00",
+        "autor": "e-plo",
+        "titulo": "Expõe faixa calibrada e casos sem rota calculada (#17)",
+        "tipo_commit": "commit_direto",
+        "pr": null,
+        "card_kanban": null,
+        "referencias_issue_ou_blueprint": [
+          "#17"
+        ],
+        "arquivos_alterados": [
+          "src/frete.js",
+          "src/openapi.js",
+          "test/unidade.test.js"
+        ],
+        "arquivos_retirados": [],
+        "funcoes_retiradas": [],
+        "resumo": "Adiciona faixa_km_geodesicos, extrapolada, n_pedagio_eixo e motivo_rota_indisponivel na simulação, atualiza o OpenAPI e inclui teste de extrapolação."
+      },
+      {
+        "sha": "1857c623a7b8929d4f6ed47ea38d5410ee59b830",
+        "sha_curto": "1857c62",
+        "pais": [],
+        "data": "2026-11-30T15:32:54-03:00",
+        "autor": "e-plo",
+        "titulo": "Implementa API e MCP públicos de frete (#17)",
+        "tipo_commit": "commit_inicial",
+        "pr": null,
+        "card_kanban": null,
+        "referencias_issue_ou_blueprint": [
+          "#17"
+        ],
+        "arquivos_alterados": [
+          ".gitattributes",
+          ".github/workflows/ci.yml",
+          ".gitignore",
+          "LICENSE",
+          "README.md",
+          "package.json",
+          "src/contrato.js",
+          "src/dados.js",
+          "src/frete.js",
+          "src/index.js",
+          "src/openapi.js",
+          "test/unidade.test.js",
+          "wrangler.jsonc"
+        ],
+        "arquivos_retirados": [],
+        "funcoes_retiradas": [],
+        "resumo": "Cria o Worker transformai-mcp-frete com API REST, OpenAPI 3.1, MCP Streamable HTTP, motor da Tabela A da ANTT, testes unitários e CI."
+      }
+    ]
+  }
+}
