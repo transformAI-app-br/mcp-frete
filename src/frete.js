@@ -64,20 +64,51 @@ function recorte(texto, uf) {
   const nome = normalizar(texto);
   const sufixo = nome.match(/ (\p{L}{2})$/u)?.[1].toUpperCase();
   const explicita = UFS.has(sufixo) ? sufixo : null;
-  const normalUf = uf?.toUpperCase();
+  const normalUf = uf?.toUpperCase() ?? null;
   if (normalUf && !UFS.has(normalUf)) throw new ErroEntrada('UF não reconhecida.');
-  if (normalUf && explicita && normalUf !== explicita) throw new ErroEntrada('A UF informada diverge da UF no nome.');
-  return { termo: explicita ? nome.slice(0, -3) : nome, uf: normalUf ?? explicita };
+  return { nome, termoSemUf: explicita ? nome.slice(0, -3) : nome, explicita, normalUf };
 }
 
 function pesquisa(texto, uf, d) {
-  const { termo, uf: sigla } = recorte(texto, uf);
-  if (!termo) throw new ErroEntrada('Informe um nome ou código IBGE.');
-  const base = d.municipios.municipios.filter((m) => !sigla || m.uf === sigla);
-  const nomeIgual = (m) => normalizar(m.nome) === termo || m.apelidos.includes(termo);
-  const exatos = base.filter((m) => m.codigo === termo || nomeIgual(m));
-  if (exatos.length || /^[0-9]+$/.test(termo)) return { exatos, achados: exatos };
-  return { exatos, achados: base.filter((m) => normalizar(m.nome).includes(termo)) };
+  const { nome, termoSemUf, explicita, normalUf } = recorte(texto, uf);
+  if (!nome) throw new ErroEntrada('Informe um nome ou código IBGE.');
+  const lista = d.municipios.municipios;
+  const nomeIgual = (m, alvo) => m.codigo === alvo || normalizar(m.nome) === alvo || m.apelidos.includes(alvo);
+  const contemTermo = (m, alvo) => normalizar(m.nome).includes(alvo) || m.apelidos.some((a) => a.includes(alvo));
+
+  if (normalUf) {
+    const baseUf = lista.filter((m) => m.uf === normalUf);
+    const exatosCompletos = baseUf.filter((m) => nomeIgual(m, nome));
+    if (exatosCompletos.length) return { exatos: exatosCompletos, achados: exatosCompletos };
+    if (/^[0-9]+$/.test(nome)) return { exatos: [], achados: [] };
+    if (explicita && normalUf !== explicita) {
+      const parciaisCompletos = baseUf.filter((m) => contemTermo(m, nome));
+      if (parciaisCompletos.length) return { exatos: [], achados: parciaisCompletos };
+      throw new ErroEntrada('A UF informada diverge da UF no nome.');
+    }
+    const termo = explicita ? termoSemUf : nome;
+    if (!termo) throw new ErroEntrada('Informe um nome ou código IBGE.');
+    const exatos = baseUf.filter((m) => nomeIgual(m, termo));
+    if (exatos.length) return { exatos, achados: exatos };
+    return { exatos, achados: baseUf.filter((m) => contemTermo(m, termo)) };
+  }
+
+  const exatosCompletos = lista.filter((m) => nomeIgual(m, nome));
+  if (exatosCompletos.length || /^[0-9]+$/.test(nome)) return { exatos: exatosCompletos, achados: exatosCompletos };
+
+  if (explicita) {
+    const baseExplicita = lista.filter((m) => m.uf === explicita);
+    if (termoSemUf) {
+      const exatosComUf = baseExplicita.filter((m) => nomeIgual(m, termoSemUf));
+      if (exatosComUf.length) return { exatos: exatosComUf, achados: exatosComUf };
+    }
+    const parciaisCompletos = lista.filter((m) => contemTermo(m, nome));
+    if (parciaisCompletos.length) return { exatos: [], achados: parciaisCompletos };
+    if (!termoSemUf) throw new ErroEntrada('Informe um nome ou código IBGE.');
+    return { exatos: [], achados: baseExplicita.filter((m) => contemTermo(m, termoSemUf)) };
+  }
+
+  return { exatos: [], achados: lista.filter((m) => contemTermo(m, nome)) };
 }
 
 function atribuirOrigem(m, d) {
@@ -130,6 +161,14 @@ function estimar(a, b, eixos, d) {
   };
 }
 
+function filtrarPendenciasRota(exata, eixos) {
+  const pendencias = exata.pendencias ?? [];
+  if (!pendencias.includes('tarifa_oficial_por_eixo_ausente')) return pendencias;
+  const pracas = exata.pracas ?? [];
+  const todasComTarifa = pracas.length > 0 && pracas.every((p) => Number.isFinite(p.tarifas_centavos_por_eixo?.[eixos]));
+  return todasComTarifa ? pendencias.filter((p) => p !== 'tarifa_oficial_por_eixo_ausente') : pendencias;
+}
+
 function simular(entrada, d) {
   const { tipo_carga = 'geral', eixos = 6 } = entrada;
   const a = resolver(entrada.origem, d, 'origem');
@@ -143,7 +182,7 @@ function simular(entrada, d) {
     pedagio_centavos: exata.pedagio_centavos_por_eixo?.[eixos] ?? null,
     cobertura: exata.cobertura_por_eixo?.[eixos] ?? 'parcial',
     pracas: exata.pracas,
-    pendencias: exata.pendencias ?? [],
+    pendencias: filtrarPendenciasRota(exata, eixos),
   } : estimar(a, b, eixos, d);
   const piso = valoresPiso({ km: rota.km, tipo_carga, eixos }, d);
   const conhecido = rota.pedagio_centavos !== null;

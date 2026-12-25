@@ -5,18 +5,32 @@ import { openapi } from './openapi.js';
 
 const REST = '/api/v1/frete';
 const MCP = '/mcp/frete';
+const ORIGEM_MCP = 'https://transformai.app.br';
 const VERSOES = ['2025-11-25', '2025-06-18', '2025-03-26'];
 const MAX_CORPO = 16_384;
-const CORS = {
-  'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
-  'Access-Control-Allow-Headers': 'Content-Type, Accept, MCP-Protocol-Version',
+const HEADERS_BASE = {
   'X-Content-Type-Options': 'nosniff',
 };
+const CORS_REST = {
+  ...HEADERS_BASE,
+  'Access-Control-Allow-Origin': '*',
+  'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+  'Access-Control-Allow-Headers': 'Content-Type, Accept',
+};
 
-function json(corpo, status = 200, headers = {}) {
+function corsMcp(origem) {
+  const headers = {
+    ...HEADERS_BASE,
+    'Access-Control-Allow-Methods': 'POST, OPTIONS',
+    'Access-Control-Allow-Headers': 'Content-Type, Accept, MCP-Protocol-Version',
+    Vary: 'Origin',
+  };
+  return origem === ORIGEM_MCP ? { ...headers, 'Access-Control-Allow-Origin': ORIGEM_MCP } : headers;
+}
+
+function json(corpo, status = 200, headers = {}, base = CORS_REST) {
   return new Response(JSON.stringify(corpo), {
-    status, headers: { ...CORS, 'Content-Type': 'application/json; charset=utf-8', ...headers },
+    status, headers: { ...base, 'Content-Type': 'application/json; charset=utf-8', ...headers },
   });
 }
 
@@ -44,34 +58,39 @@ async function lerJson(req) {
   }
 }
 
-const erroRpc = (id, code, message, data) => json({
-  jsonrpc: '2.0', id: id ?? null, error: { code, message, ...(data ? { data } : {}) },
-});
+const idRpcValido = (id) => id === null || typeof id === 'string' || (typeof id === 'number' && Number.isFinite(id));
+const erroRpc = (id, code, message, data, base = CORS_REST) => json({
+  jsonrpc: '2.0', id: idRpcValido(id) ? id : null, error: { code, message, ...(data ? { data } : {}) },
+}, 200, {}, base);
 
 async function mcp(req, consultar) {
   const origem = req.headers.get('Origin');
-  if (origem && origem !== 'https://transformai.app.br') return json({ erro: 'Origin não permitido para MCP.' }, 403);
-  if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: CORS });
+  const headers = corsMcp(origem);
+  if (origem && origem !== ORIGEM_MCP) return json({ erro: 'Origin não permitido para MCP.' }, 403, {}, headers);
+  if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers });
   if (req.method === 'GET' && req.headers.get('Accept')?.includes('text/html')) {
     return Response.redirect('https://github.com/transformAI-app-br/mcp-frete', 302);
   }
-  if (req.method !== 'POST') return json({ erro: 'Use POST para enviar JSON-RPC.' }, 405, { Allow: 'POST, OPTIONS' });
+  if (req.method !== 'POST') return json({ erro: 'Use POST para enviar JSON-RPC.' }, 405, { Allow: 'POST, OPTIONS' }, headers);
 
   let msg;
   try {
     msg = await lerJson(req);
   } catch (erro) {
-    if (erro.status === 413) return json({ erro: erro.message }, 413);
-    return erroRpc(null, -32700, 'JSON inválido.');
+    if (erro.status === 413) return json({ erro: erro.message }, 413, {}, headers);
+    return erroRpc(null, -32700, 'JSON inválido.', undefined, headers);
   }
-  if (!msg || Array.isArray(msg) || msg.jsonrpc !== '2.0') return erroRpc(null, -32600, 'Mensagem JSON-RPC inválida.');
+  if (!msg || Array.isArray(msg) || msg.jsonrpc !== '2.0') return erroRpc(null, -32600, 'Mensagem JSON-RPC inválida.', undefined, headers);
   if (msg.method === undefined && (msg.result !== undefined || msg.error !== undefined)) {
-    return new Response(null, { status: 202, headers: CORS });
+    return new Response(null, { status: 202, headers });
   }
-  if (typeof msg.method !== 'string') return erroRpc(msg.id, -32600, 'Método JSON-RPC inválido.');
-  if (!Object.hasOwn(msg, 'id')) return new Response(null, { status: 202, headers: CORS });
-  if (msg.id !== null && !['number', 'string'].includes(typeof msg.id)) {
-    return erroRpc(null, -32600, 'ID JSON-RPC inválido.');
+  if (typeof msg.method !== 'string') {
+    const id = Object.hasOwn(msg, 'id') && idRpcValido(msg.id) ? msg.id : null;
+    return erroRpc(id, -32600, 'Método JSON-RPC inválido.', undefined, headers);
+  }
+  if (!Object.hasOwn(msg, 'id')) return new Response(null, { status: 202, headers });
+  if (!idRpcValido(msg.id)) {
+    return erroRpc(null, -32600, 'ID JSON-RPC inválido.', undefined, headers);
   }
 
   let result;
@@ -92,21 +111,25 @@ async function mcp(req, consultar) {
       break;
     case 'tools/call': {
       const op = operacoes.find(({ nome }) => nome === msg.params?.name);
-      if (!op) return erroRpc(msg.id, -32602, 'Ferramenta desconhecida.');
+      if (!op) return erroRpc(msg.id, -32602, 'Ferramenta desconhecida.', undefined, headers);
       try {
-        const saida = await consultar(op, msg.params?.arguments ?? {});
+        const argumentos = msg.params?.arguments === undefined ? {} : msg.params.arguments;
+        const saida = await consultar(op, argumentos);
         result = { content: [{ type: 'text', text: JSON.stringify(saida) }], structuredContent: saida };
       } catch (erro) {
-        if (!(erro instanceof ErroEntrada)) return erroRpc(msg.id, -32603, 'Dados indisponíveis.');
+        if (!(erro instanceof ErroEntrada)) {
+          console.error('Dados de frete indisponíveis no MCP', erro?.name ?? 'Error');
+          return erroRpc(msg.id, -32603, 'Dados indisponíveis.', undefined, headers);
+        }
         const texto = JSON.stringify({ erro: erro.message, detalhes: erro.detalhes });
         result = { content: [{ type: 'text', text: texto }], isError: true };
       }
       break;
     }
     default:
-      return erroRpc(msg.id, -32601, 'Método não suportado.');
+      return erroRpc(msg.id, -32601, 'Método não suportado.', undefined, headers);
   }
-  return json({ jsonrpc: '2.0', id: msg.id, result });
+  return json({ jsonrpc: '2.0', id: msg.id, result }, 200, {}, headers);
 }
 
 export function criarApp({ carregar = dadosPublicados } = {}) {
@@ -121,13 +144,17 @@ export function criarApp({ carregar = dadosPublicados } = {}) {
       if (req.method !== 'OPTIONS' && env.LIMITE) {
         const chave = req.headers.get('CF-Connecting-IP') ?? 'sem-ip';
         if (!(await env.LIMITE.limit({ key: chave })).success) {
-          return json({ erro: 'Limite de requisições. Tente novamente em um minuto.' }, 429, { 'Retry-After': '60' });
+          const base = caminho === MCP ? corsMcp(req.headers.get('Origin')) : CORS_REST;
+          return json({ erro: 'Limite de requisições. Tente novamente em um minuto.' }, 429, { 'Retry-After': '60' }, base);
         }
       }
       const consultar = async (op, v) => executar[op.nome](validarEntrada(v, op), await carregar(env, op.nome));
       if (caminho === MCP) return mcp(req, consultar);
-      if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: CORS });
-      if (caminho === REST && req.method === 'GET') return Response.redirect('https://transformai.app.br/api/#frete', 302);
+      if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: CORS_REST });
+      if (caminho === REST) {
+        if (req.method === 'GET') return Response.redirect('https://transformai.app.br/api/#frete', 302);
+        return json({ erro: 'Use GET.' }, 405, { Allow: 'GET, OPTIONS' });
+      }
 
       const rota = caminho.slice(REST.length);
       const op = operacoes.find((item) => item.rota === rota);
