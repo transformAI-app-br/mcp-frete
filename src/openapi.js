@@ -5,7 +5,9 @@ const dinheiroOuNulo = { type: ['number', 'null'], minimum: 0 };
 const objeto = (properties, required = Object.keys(properties)) => ({ type: 'object', properties, required });
 const municipio = objeto({
   codigo: { type: 'string', pattern: '^\\d{7}$' }, nome: { type: 'string' }, uf: { type: 'string' },
-  regiao: { type: 'string' }, latitude: { type: 'number' }, longitude: { type: 'number' }, fonte: { type: 'object' },
+  regiao: { type: 'string' }, capital: { type: 'boolean' },
+  latitude: { type: 'number' }, longitude: { type: 'number' },
+  apelidos: { type: 'array', items: { type: 'string' } }, fonte: { type: 'object' },
 });
 const ato = { tabela: { const: 'A' }, ato: { type: 'string' }, vigencia: { type: 'string', format: 'date' }, url: { type: 'string', format: 'uri' } };
 const coef = {
@@ -35,7 +37,10 @@ const simulacao = {
 const resultados = {
   consultar_coeficientes_antt: objeto({ ...ato, tipos: { type: 'object' }, coeficientes: { type: 'array', items: objeto({ ...coef, nome: { type: 'string' } }) } }),
   buscar_municipio: objeto({ total: { type: 'integer' }, resultados: { type: 'array', items: municipio } }),
-  calcular_piso_antt: objeto({ ...piso, pedagio_incluido: { const: false }, versao_dados: { type: 'string' }, ...lote }, Object.keys(piso)),
+  calcular_piso_antt: objeto(
+    { ...piso, pedagio_incluido: { const: false }, versao_dados: { type: 'string' }, ...lote },
+    [...Object.keys(piso), 'pedagio_incluido', 'versao_dados'],
+  ),
   simular_frete: objeto({ ...simulacao, ...lote }, Object.keys(simulacao)),
 };
 
@@ -59,7 +64,7 @@ export const openapi = {
         200: { description: 'Resultado', content: comoJson(resultados[nome]) },
         400: { description: 'Parâmetros ou JSON inválidos.' },
         404: { description: 'Município ou caminho inexistente.' },
-        413: { description: 'Limite do corpo da requisição excedido.' },
+        ...(metodo === 'POST' ? { 413: { description: 'Limite do corpo da requisição excedido.' } } : {}),
         422: { description: 'Consulta ambígua ou combinação sem cobertura.' },
         429: { description: 'Limite de requisições atingido.' },
         503: { description: 'Dados indisponíveis.' },
