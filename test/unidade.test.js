@@ -180,11 +180,41 @@ test('CORS da REST, limite por IP e proteção dos assets', async () => {
 });
 
 test('Worker recusa fixture e pacote parcial na configuração normal', async () => {
-  for (const manifesto of [dados.manifesto, { ...dados.manifesto, fixture: false, parcial: true }]) {
+  for (const manifesto of [dados.manifesto, { ...dados.manifesto, fixture: false, parcial: true }, null]) {
     const pacote = { ...dados, manifesto };
     const fonte = { DADOS: { fetch: (r) => new Response(JSON.stringify(pacote[new URL(r.url).pathname.slice(1, -5)])) } };
     assert.equal((await worker.fetch(req(rest + '/coeficientes'), fonte)).status, 503);
   }
+  assert.equal((await worker.fetch(req(rest + '/coeficientes'), {})).status, 503);
+});
+
+test('MCP rejeita id inválido antes de method e trata payload ou params não-objeto', async () => {
+  const idInvalido = await resultado(await app.fetch(req('/mcp/frete', { jsonrpc: '2.0', id: { bad: 1 }, method: 123 })));
+  assert.equal(idInvalido.id, null);
+  assert.equal(idInvalido.error.code, -32600);
+  const primitivo = await resultado(await app.fetch(req('/mcp/frete', 'texto')));
+  assert.equal(primitivo.id, null);
+  assert.equal(primitivo.error.code, -32600);
+  const ini = await resultado(await app.fetch(req('/mcp/frete', { jsonrpc: '2.0', id: 1, method: 'initialize', params: 'invalido' })));
+  assert.equal(ini.result.protocolVersion, '2025-11-25');
+  const chamada = await resultado(await app.fetch(req('/mcp/frete', { jsonrpc: '2.0', id: 2, method: 'tools/call', params: ['invalido'] })));
+  assert.equal(chamada.id, 2);
+  assert.equal(chamada.error.code, -32602);
+});
+
+test('estimativa com tarifa nula na calibração mantém cobertura parcial sem fechar total', async () => {
+  const semTarifa = criarApp({
+    carregar: async () => ({
+      ...dados,
+      calibracao: { geral: { ...calibracao, pedagio_rs_km_eixo: { 6: null } }, por_corredor: {} },
+    }),
+  });
+  const r = await resultado(await semTarifa.fetch(req(rest + '/simular', { origem: 'Santarem-PA', destino: 'Catalão-GO' })));
+  assert.equal(r.metodo_rota, 'estimativa_calibrada');
+  assert.equal(r.cobertura_pedagio, 'parcial');
+  assert.equal(r.pedagio_rs, null);
+  assert.equal(r.total_viagem_rs, null);
+  assert.ok(r.pendencias.includes('Sem calibração de pedágio para este número de eixos.'));
 });
 
 test('consultas da Tabela A carregam só manifesto e coeficientes', async () => {
