@@ -1,7 +1,15 @@
 import { operacoes } from './contrato.js';
 
+/** @typedef {import('./tipos.d.ts').NomeOperacao} NomeOperacao */
+/** @typedef {import('./tipos.d.ts').EsquemaJson} EsquemaJson */
+
 const dinheiro = { type: 'number', minimum: 0 };
 const dinheiroOuNulo = { type: ['number', 'null'], minimum: 0 };
+/**
+ * @param {Record<string, EsquemaJson>} properties
+ * @param {string[]} [required]
+ * @returns {EsquemaJson}
+ */
 const objeto = (properties, required = Object.keys(properties)) => ({ type: 'object', properties, required });
 const municipio = objeto({
   codigo: { type: 'string', pattern: '^\\d{7}$' }, nome: { type: 'string' }, uf: { type: 'string' },
@@ -32,6 +40,7 @@ const simulacao = {
   calibracao: { type: ['object', 'null'] }, versao_dados: { type: 'string' }, fontes: { type: 'object' },
 };
 
+/** @type {Record<NomeOperacao, EsquemaJson>} */
 const resultados = {
   consultar_coeficientes_antt: objeto({ ...ato, tipos: { type: 'object' }, coeficientes: { type: 'array', items: objeto({ ...coef, nome: { type: 'string' } }) } }),
   buscar_municipio: objeto({ total: { type: 'integer' }, resultados: { type: 'array', items: municipio } }),
@@ -39,6 +48,7 @@ const resultados = {
   simular_frete: objeto({ ...simulacao, ...lote }, Object.keys(simulacao)),
 };
 
+/** @param {EsquemaJson | import('./tipos.d.ts').EsquemaEntrada} schema */
 const comoJson = (schema) => ({ 'application/json': { schema } });
 
 export const openapi = {

@@ -3,6 +3,17 @@ import { dadosPublicados } from './dados.js';
 import { executar } from './frete.js';
 import { openapi } from './openapi.js';
 
+/** @typedef {import('./tipos.d.ts').OperacaoFrete} OperacaoFrete */
+/** @typedef {import('./tipos.d.ts').EnvFrete} EnvFrete */
+/** @typedef {import('./tipos.d.ts').OpcoesApp} OpcoesApp */
+/** @typedef {import('./tipos.d.ts').AppFrete} AppFrete */
+/** @typedef {import('./tipos.d.ts').IdRpc} IdRpc */
+/** @typedef {import('./tipos.d.ts').FuncaoConsultar} FuncaoConsultar */
+/** @typedef {import('./tipos.d.ts').EntradaCoeficientes} EntradaCoeficientes */
+/** @typedef {import('./tipos.d.ts').EntradaBuscarMunicipio} EntradaBuscarMunicipio */
+/** @typedef {import('./tipos.d.ts').EntradaPiso} EntradaPiso */
+/** @typedef {import('./tipos.d.ts').EntradaSimular} EntradaSimular */
+
 const REST = '/api/v1/frete';
 const MCP = '/mcp/frete';
 const VERSOES = ['2025-11-25', '2025-06-18', '2025-03-26'];
@@ -14,12 +25,38 @@ const CORS = {
   'X-Content-Type-Options': 'nosniff',
 };
 
+/**
+ * @param {unknown} valor
+ * @returns {valor is Record<string, unknown>}
+ */
+function ehObjeto(valor) {
+  return typeof valor === 'object' && valor !== null && !Array.isArray(valor);
+}
+
+/**
+ * @param {unknown} valor
+ * @returns {valor is IdRpc}
+ */
+function ehIdRpc(valor) {
+  return valor === null || typeof valor === 'string' || typeof valor === 'number';
+}
+
+/**
+ * @param {unknown} corpo
+ * @param {number} [status]
+ * @param {Record<string, string>} [headers]
+ * @returns {Response}
+ */
 function json(corpo, status = 200, headers = {}) {
   return new Response(JSON.stringify(corpo), {
     status, headers: { ...CORS, 'Content-Type': 'application/json; charset=utf-8', ...headers },
   });
 }
 
+/**
+ * @param {Request} req
+ * @returns {Promise<unknown>}
+ */
 async function lerJson(req) {
   const leitor = req.body?.getReader();
   if (!leitor) throw new ErroEntrada('Envie um objeto JSON.');
@@ -44,10 +81,22 @@ async function lerJson(req) {
   }
 }
 
-const erroRpc = (id, code, message, data) => json({
+/**
+ * @param {IdRpc | undefined} id
+ * @param {number} code
+ * @param {string} message
+ * @param {unknown} [data]
+ * @returns {Response}
+ */
+const erroRpc = (id, code, message, data = undefined) => json({
   jsonrpc: '2.0', id: id ?? null, error: { code, message, ...(data ? { data } : {}) },
 });
 
+/**
+ * @param {Request} req
+ * @param {FuncaoConsultar} consultar
+ * @returns {Promise<Response>}
+ */
 async function mcp(req, consultar) {
   const origem = req.headers.get('Origin');
   if (origem && origem !== 'https://transformai.app.br') return json({ erro: 'Origin não permitido para MCP.' }, 403);
@@ -57,33 +106,42 @@ async function mcp(req, consultar) {
   }
   if (req.method !== 'POST') return json({ erro: 'Use POST para enviar JSON-RPC.' }, 405, { Allow: 'POST, OPTIONS' });
 
+  /** @type {unknown} */
   let msg;
   try {
     msg = await lerJson(req);
   } catch (erro) {
-    if (erro.status === 413) return json({ erro: erro.message }, 413);
+    if (erro instanceof ErroEntrada && erro.status === 413) return json({ erro: erro.message }, 413);
     return erroRpc(null, -32700, 'JSON inválido.');
   }
-  if (!msg || Array.isArray(msg) || msg.jsonrpc !== '2.0') return erroRpc(null, -32600, 'Mensagem JSON-RPC inválida.');
+  if (!ehObjeto(msg) || msg.jsonrpc !== '2.0') return erroRpc(null, -32600, 'Mensagem JSON-RPC inválida.');
   if (msg.method === undefined && (msg.result !== undefined || msg.error !== undefined)) {
     return new Response(null, { status: 202, headers: CORS });
   }
-  if (typeof msg.method !== 'string') return erroRpc(msg.id, -32600, 'Método JSON-RPC inválido.');
-  if (!Object.hasOwn(msg, 'id')) return new Response(null, { status: 202, headers: CORS });
-  if (msg.id !== null && !['number', 'string'].includes(typeof msg.id)) {
+  const temId = Object.hasOwn(msg, 'id');
+  if (temId && !ehIdRpc(msg.id)) {
     return erroRpc(null, -32600, 'ID JSON-RPC inválido.');
   }
+  /** @type {IdRpc | undefined} */
+  const id = temId ? /** @type {IdRpc} */ (msg.id) : undefined;
+  if (typeof msg.method !== 'string') return erroRpc(id, -32600, 'Método JSON-RPC inválido.');
+  if (!temId) return new Response(null, { status: 202, headers: CORS });
 
+  const params = ehObjeto(msg.params) ? msg.params : undefined;
+  /** @type {unknown} */
   let result;
   switch (msg.method) {
-    case 'initialize':
+    case 'initialize': {
+      const versao = typeof params?.protocolVersion === 'string' && VERSOES.includes(params.protocolVersion)
+        ? params.protocolVersion : VERSOES[0];
       result = {
-        protocolVersion: VERSOES.includes(msg.params?.protocolVersion) ? msg.params.protocolVersion : VERSOES[0],
+        protocolVersion: versao,
         capabilities: { tools: { listChanged: false } },
         serverInfo: { name: 'transformai-frete', title: 'Frete Rodoviário | transformAI', version: '0.1.0' },
         instructions: 'Cite o método da rota, a cobertura de pedágios e a vigência do piso. Um subtotal conhecido não é o custo total da viagem.',
       };
       break;
+    }
     case 'ping':
       result = {};
       break;
@@ -91,26 +149,67 @@ async function mcp(req, consultar) {
       result = { tools: ferramentas };
       break;
     case 'tools/call': {
-      const op = operacoes.find(({ nome }) => nome === msg.params?.name);
-      if (!op) return erroRpc(msg.id, -32602, 'Ferramenta desconhecida.');
+      const op = operacoes.find(({ nome }) => nome === params?.name);
+      if (!op) return erroRpc(id, -32602, 'Ferramenta desconhecida.');
       try {
-        const saida = await consultar(op, msg.params?.arguments ?? {});
+        const saida = await consultar(op, params?.arguments ?? {});
         result = { content: [{ type: 'text', text: JSON.stringify(saida) }], structuredContent: saida };
       } catch (erro) {
-        if (!(erro instanceof ErroEntrada)) return erroRpc(msg.id, -32603, 'Dados indisponíveis.');
+        if (!(erro instanceof ErroEntrada)) return erroRpc(id, -32603, 'Dados indisponíveis.');
         const texto = JSON.stringify({ erro: erro.message, detalhes: erro.detalhes });
         result = { content: [{ type: 'text', text: texto }], isError: true };
       }
       break;
     }
     default:
-      return erroRpc(msg.id, -32601, 'Método não suportado.');
+      return erroRpc(id, -32601, 'Método não suportado.');
   }
-  return json({ jsonrpc: '2.0', id: msg.id, result });
+  return json({ jsonrpc: '2.0', id, result });
 }
 
+/**
+ * @param {OperacaoFrete} op
+ * @param {Record<string, unknown>} entrada
+ * @param {EnvFrete} env
+ * @param {import('./tipos.d.ts').CarregadorDados} carregar
+ * @returns {Promise<unknown>}
+ */
+async function despacharOperacao(op, entrada, env, carregar) {
+  switch (op.nome) {
+    case 'consultar_coeficientes_antt':
+      return executar.consultar_coeficientes_antt(
+        /** @type {EntradaCoeficientes} */ (entrada),
+        await carregar(env, 'consultar_coeficientes_antt'),
+      );
+    case 'buscar_municipio':
+      return executar.buscar_municipio(
+        /** @type {EntradaBuscarMunicipio} */ (/** @type {unknown} */ (entrada)),
+        await carregar(env, 'buscar_municipio'),
+      );
+    case 'calcular_piso_antt':
+      return executar.calcular_piso_antt(
+        /** @type {EntradaPiso} */ (/** @type {unknown} */ (entrada)),
+        await carregar(env, 'calcular_piso_antt'),
+      );
+    case 'simular_frete':
+      return executar.simular_frete(
+        /** @type {EntradaSimular} */ (/** @type {unknown} */ (entrada)),
+        await carregar(env, 'simular_frete'),
+      );
+  }
+}
+
+/**
+ * @param {OpcoesApp} [opcoes]
+ * @returns {AppFrete}
+ */
 export function criarApp({ carregar = dadosPublicados } = {}) {
   return {
+    /**
+     * @param {Request} req
+     * @param {EnvFrete} [env]
+     * @returns {Promise<Response>}
+     */
     async fetch(req, env = {}) {
       const url = new URL(req.url);
       const caminho = url.pathname.replace(/\/$/, '');
@@ -124,7 +223,8 @@ export function criarApp({ carregar = dadosPublicados } = {}) {
           return json({ erro: 'Limite de requisições. Tente novamente em um minuto.' }, 429, { 'Retry-After': '60' });
         }
       }
-      const consultar = async (op, v) => executar[op.nome](validarEntrada(v, op), await carregar(env, op.nome));
+      /** @type {FuncaoConsultar} */
+      const consultar = async (op, v) => despacharOperacao(op, validarEntrada(v, op), env, carregar);
       if (caminho === MCP) return mcp(req, consultar);
       if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: CORS });
       if (caminho === REST && req.method === 'GET') return Response.redirect('https://transformai.app.br/api/#frete', 302);
@@ -141,7 +241,7 @@ export function criarApp({ carregar = dadosPublicados } = {}) {
         return json(await consultar(op, entrada));
       } catch (erro) {
         if (erro instanceof ErroEntrada) return json({ erro: erro.message, detalhes: erro.detalhes }, erro.status);
-        console.error('Dados de frete indisponíveis', erro?.name ?? 'Error');
+        console.error('Dados de frete indisponíveis', erro instanceof Error ? erro.name : 'Error');
         return json({ erro: 'Dados indisponíveis. Tente novamente mais tarde.' }, 503);
       }
     },
