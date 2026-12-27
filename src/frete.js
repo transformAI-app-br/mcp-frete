@@ -206,16 +206,20 @@ function pesquisa(texto, uf, d) {
     const exatosCompletos = exatosPor(nome, normalUf);
     if (exatosCompletos.length) return { exatos: exatosCompletos, achados: exatosCompletos };
     if (/^[0-9]+$/.test(nome)) return { exatos: [], achados: [] };
-    if (explicita && normalUf !== explicita) {
+    if (explicita) {
+      if (normalUf !== explicita) {
+        const parciaisCompletos = parciaisPor(nome, normalUf);
+        if (parciaisCompletos.length) return { exatos: [], achados: parciaisCompletos };
+        throw new ErroEntrada('A UF informada diverge da UF no nome.');
+      }
+      if (!termoSemUf) throw new ErroEntrada('Informe um nome ou código IBGE.');
+      const exatos = exatosPor(termoSemUf, normalUf);
+      if (exatos.length) return { exatos, achados: exatos };
       const parciaisCompletos = parciaisPor(nome, normalUf);
       if (parciaisCompletos.length) return { exatos: [], achados: parciaisCompletos };
-      throw new ErroEntrada('A UF informada diverge da UF no nome.');
+      return { exatos: [], achados: parciaisPor(termoSemUf, normalUf) };
     }
-    const termo = explicita ? termoSemUf : nome;
-    if (!termo) throw new ErroEntrada('Informe um nome ou código IBGE.');
-    const exatos = exatosPor(termo, normalUf);
-    if (exatos.length) return { exatos, achados: exatos };
-    return { exatos: [], achados: parciaisPor(termo, normalUf) };
+    return { exatos: [], achados: parciaisPor(nome, normalUf) };
   }
 
   const exatosCompletos = exatosPor(nome, null);

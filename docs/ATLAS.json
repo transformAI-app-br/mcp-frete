@@ -97,11 +97,11 @@
       "regra": "Pares presentes em dados/rotas.json (1.419 rotas entre 42 polos) usam metodo_rota=\"rota_exata\" e distancia_eh_estimativa=false. Demais pares usam \"estimativa_calibrada\" (Haversine × fator_km por corredor regional ou geral) com distancia_eh_estimativa=true, informando n, n_teste, erro_relativo_p90, faixa_km_geodesicos, extrapolada e motivo_rota_indisponivel.",
       "evidencias": [
         {
-          "ref": "src/frete.js:282-309",
+          "ref": "src/frete.js:286-313",
           "simbolo": "estimar"
         },
         {
-          "ref": "src/frete.js:332-371",
+          "ref": "src/frete.js:336-375",
           "simbolo": "simular"
         }
       ],
@@ -113,11 +113,11 @@
       "regra": "cobertura_pedagio distingue completo, parcial e estimado. Quando há lacunas (parcial ou tarifa nula), total_viagem_rs é null, total_viagem_eh_estimativa é null e subtotal_conhecido_rs soma piso_antt_rs com as tarifas confirmadas disponíveis; distancia_eh_estimativa permanece booleano. Pendências geradas pelo motor usam snake_case e tarifa_oficial_por_eixo_ausente é filtrada em rotas cujas praças possuem tarifa numérica confirmada no eixo consultado.",
       "evidencias": [
         {
-          "ref": "src/frete.js:316-325",
+          "ref": "src/frete.js:320-329",
           "simbolo": "filtrarPendenciasRota"
         },
         {
-          "ref": "src/frete.js:353-367",
+          "ref": "src/frete.js:355-371",
           "simbolo": "subtotal_conhecido_rs"
         },
         {
@@ -125,7 +125,7 @@
           "simbolo": "cobertura_pedagio"
         }
       ],
-      "origem": "README.md:18; src/frete.js:316-367; consolidação #2025 (PRs #2, #4, #5)"
+      "origem": "README.md:18; src/frete.js:320-371; consolidação #2025 (PRs #2, #4, #5)"
     },
     {
       "id": "INV-05",
@@ -157,7 +157,7 @@
           "simbolo": "fixture"
         },
         {
-          "ref": "test/servidor-residual.test.js:82-141",
+          "ref": "test/servidor-residual.test.js:86-145",
           "simbolo": "C-01"
         }
       ],
@@ -177,7 +177,7 @@
           "simbolo": "mcp"
         },
         {
-          "ref": "test/servidor-residual.test.js:231-266",
+          "ref": "test/servidor-residual.test.js:253-288",
           "simbolo": "C-05"
         }
       ],
@@ -265,7 +265,7 @@
           "simbolo": "ferramentas"
         },
         {
-          "ref": "src/frete.js:115-235",
+          "ref": "src/frete.js:115-240",
           "simbolo": "obterIndice"
         },
         {
@@ -786,15 +786,15 @@
     "criterio": "Inclui todo o código-fonte, declarações TypeScript, testes, configuração, lockfile de devDependencies, workflow e documentação operacional (17 arquivos). Exclui os 5 JSONs minificados de dados/ (9,02 MB, sendo 4 artefatos verificados por SHA-256 em dados/manifesto.json, gerados pelo pipeline externo blueprints/pipelines/frete). Os próprios arquivos gerados docs/ATLAS.json e docs/ATLAS.md ficam fora da auto-contagem.",
     "total_versionados_sem_atlas": {
       "arquivos": 22,
-      "linhas_lf": 2466,
-      "bytes_lf": 9125688,
-      "caracteres_lf": 9115316
+      "linhas_lf": 2492,
+      "bytes_lf": 9127418,
+      "caracteres_lf": 9117042
     },
     "incluidos": {
       "arquivos": 17,
-      "linhas_lf": 2461,
-      "bytes_lf": 103713,
-      "caracteres_lf": 103450,
+      "linhas_lf": 2487,
+      "bytes_lf": 105443,
+      "caracteres_lf": 105176,
       "lista": [
         ".gitattributes",
         ".github/workflows/ci.yml",
@@ -1252,7 +1252,7 @@
       ],
       "o_que_faz": "Carrega JSONs estáticos sob demanda via binding DADOS com cache e deduplicação em voo isolados por instância de env.DADOS em WeakMap, limpeza de rejeições em finally e guarda de manifesto não-objeto/fixture/parcial.",
       "por_que": "Evitar carga duplicada concorrente, vazamento de cache entre bindings/testes, recusa de binding ausente ou manifesto inválido e manter checagem TypeScript estrita.",
-      "origem_por_que": "README.md:25; test/unidade.test.js:192-227; test/servidor-residual.test.js:82-141; consolidação #2025 (PRs #2, #4, #5)",
+      "origem_por_que": "README.md:25; test/unidade.test.js:192-227; test/servidor-residual.test.js:86-145; consolidação #2025 (PRs #2, #4, #5)",
       "simbolos": [
         {
           "nome": "porOperacao",
@@ -1312,7 +1312,7 @@
       ],
       "o_que_faz": "Implementa Tabela A em BigInt, retorno vazio, distribuição de peso, índice WeakMap de municípios (Sento Sé e busca parcial sem truncar sufixos de UF), filtro de tarifa_oficial_por_eixo_ausente, pendências em snake_case, distancia_eh_estimativa e total_viagem_eh_estimativa anulável.",
       "por_que": "Garantir exatidão matemática, busca rápida sem renormalizar 5.570 municípios por requisição, precisão nas pendências e tipagem estrita JSDoc.",
-      "origem_por_que": "README.md:16-19; test/unidade.test.js:128-190; test/servidor-residual.test.js:143-215; consolidação #2025 (PRs #2, #4, #5)",
+      "origem_por_que": "README.md:16-19; test/unidade.test.js:128-190; test/servidor-residual.test.js:147-237; consolidação #2025 (PRs #2, #4, #5)",
       "simbolos": [
         {
           "nome": "normalizar",
@@ -1351,48 +1351,48 @@
         },
         {
           "nome": "pesquisa",
-          "ref": "src/frete.js:171-235",
-          "o_que_faz": "Executa busca exata e parcial preservando prefixos terminados em siglas de UF (ex.: Sao Pa, Porto Al) e validando divergência real."
+          "ref": "src/frete.js:171-240",
+          "o_que_faz": "Executa busca exata e parcial preservando prefixos terminados em siglas de UF (ex.: Sao Pa, Porto Al, Porto Ac/AC, Sao Ma/MA) e validando divergência real."
         },
         {
           "nome": "atribuirOrigem",
-          "ref": "src/frete.js:243-245",
+          "ref": "src/frete.js:247-249",
           "o_que_faz": "Anexa metadados completos da fonte do manifesto ao município."
         },
         {
           "nome": "resolver",
-          "ref": "src/frete.js:253-259",
+          "ref": "src/frete.js:257-263",
           "o_que_faz": "Resolve município único ou falha com 422 (ambíguo) / 404 (inexistente)."
         },
         {
           "nome": "distanciaGeodesica",
-          "ref": "src/frete.js:265-273",
+          "ref": "src/frete.js:269-277",
           "o_que_faz": "Calcula distância geodésica em km pela fórmula de Haversine."
         },
         {
           "nome": "estimar",
-          "ref": "src/frete.js:282-309",
+          "ref": "src/frete.js:286-313",
           "o_que_faz": "Aplica calibração por corredor ou geral com guarda de tarifa nula e códigos de pendência em snake_case."
         },
         {
           "nome": "filtrarPendenciasRota",
-          "ref": "src/frete.js:316-325",
+          "ref": "src/frete.js:320-329",
           "o_que_faz": "Remove tarifa_oficial_por_eixo_ausente quando todas as praças da rota possuem tarifa finita no eixo consultado."
         },
         {
           "nome": "simular",
-          "ref": "src/frete.js:332-371",
+          "ref": "src/frete.js:336-375",
           "o_que_faz": "Orquestra simulação expondo distancia_eh_estimativa, total_viagem_eh_estimativa anulável e pendências unificadas."
         },
         {
           "nome": "executar",
-          "ref": "src/frete.js:373-397",
+          "ref": "src/frete.js:377-401",
           "o_que_faz": "Exporta os 4 executores indexados pelo nome da operação."
         }
       ],
-      "linhas_lf": 397,
-      "bytes_lf": 16373,
-      "caracteres_lf": 16356,
+      "linhas_lf": 401,
+      "bytes_lf": 16584,
+      "caracteres_lf": 16567,
       "dependencias": [
         "./contrato.js"
       ]
@@ -1409,7 +1409,7 @@
       ],
       "o_que_faz": "Entrypoint do Worker com CORS separado (REST * vs MCP restrito a https://transformai.app.br + Vary: Origin), validação de idRpcValido antes de method, rejeição de arguments: null, log console.error em -32603, 405 em POST /api/v1/frete e despacho tipado.",
       "por_que": "Corrigir restrição CORS do MCP, impedir eco de IDs JSON-RPC inválidos, rejeitar payloads/params malformados e assegurar despacho estritamente tipado.",
-      "origem_por_que": "README.md:14; test/servidor-residual.test.js:217-288; test/unidade.test.js:286-298; consolidação #2025 (PRs #4, #5)",
+      "origem_por_que": "README.md:14; test/servidor-residual.test.js:239-310; test/unidade.test.js:286-298; consolidação #2025 (PRs #4, #5)",
       "simbolos": [
         {
           "nome": "VERSOES",
@@ -1499,7 +1499,7 @@
       ],
       "o_que_faz": "Gera a especificação OpenAPI 3.1.0 incluindo capital/apelidos em municipio, distancia_eh_estimativa e total_viagem_eh_estimativa anulável em simulacao, required completo em calcular_piso_antt e 413 restrito a rotas POST.",
       "por_que": "Manter a especificação OpenAPI rigorosamente alinhada aos contratos reais REST e MCP.",
-      "origem_por_que": "README.md:14; test/servidor-residual.test.js:290-306; consolidação #2025 (PRs #2, #4, #5)",
+      "origem_por_que": "README.md:14; test/servidor-residual.test.js:312-328; consolidação #2025 (PRs #2, #4, #5)",
       "simbolos": [
         {
           "nome": "municipio",
@@ -1586,37 +1586,37 @@
       ],
       "o_que_faz": "Valida isolamento de cache por env.DADOS, busca parcial com sufixos tipo UF, filtro de tarifa_oficial_por_eixo_ausente, idRpcValido, CORS restrito no MCP, rejeição de arguments: null, 405 em POST /api/v1/frete e alinhamento OpenAPI.",
       "por_que": "Impedir regressões nos sete ajustes residuais de servidor (Bloco C) sem conflitar com test/unidade.test.js.",
-      "origem_por_que": "test/servidor-residual.test.js:82-306; consolidação #2025 (PR #4)",
+      "origem_por_que": "test/servidor-residual.test.js:86-328; consolidação #2025 (PR #4)",
       "simbolos": [
         {
           "nome": "dadosBase",
-          "ref": "test/servidor-residual.test.js:35-79",
+          "ref": "test/servidor-residual.test.js:39-82",
           "o_que_faz": "Fixture dedicada para testes de C-01 a C-07."
         },
         {
           "nome": "C-01",
-          "ref": "test/servidor-residual.test.js:82-141",
+          "ref": "test/servidor-residual.test.js:86-145",
           "o_que_faz": "Testa isolamento de cache/emVoo em WeakMap por binding env.DADOS."
         },
         {
           "nome": "C-02",
-          "ref": "test/servidor-residual.test.js:143-170",
-          "o_que_faz": "Testa busca parcial com sufixos coincidentes com UF e divergência real."
+          "ref": "test/servidor-residual.test.js:147-192",
+          "o_que_faz": "Testa busca parcial com sufixos coincidentes com UF (inclusive igualdade de UFs) e divergência real."
         },
         {
           "nome": "C-03",
-          "ref": "test/servidor-residual.test.js:172-215",
+          "ref": "test/servidor-residual.test.js:194-237",
           "o_que_faz": "Testa filtragem de tarifa_oficial_por_eixo_ausente em fixture e no pacote oficial."
         },
         {
           "nome": "C-05",
-          "ref": "test/servidor-residual.test.js:231-266",
+          "ref": "test/servidor-residual.test.js:253-288",
           "o_que_faz": "Testa restrição CORS em /mcp/frete e console.error em -32603."
         }
       ],
-      "linhas_lf": 306,
-      "bytes_lf": 14488,
-      "caracteres_lf": 14452,
+      "linhas_lf": 328,
+      "bytes_lf": 16007,
+      "caracteres_lf": 15967,
       "dependencias": [
         "node:assert/strict",
         "node:fs/promises",

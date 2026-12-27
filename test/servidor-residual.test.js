@@ -30,6 +30,10 @@ const cidades = [
   municipio('5205109', 'Catalão', 'GO', 'Centro-Oeste', -18.1667, -47.9444, ['catalao', 'catalao go']),
   municipio('2708808', 'São Sebastião', 'AL', 'Nordeste', -9.933, -36.554, ['sao sebastiao', 'sao sebastiao al']),
   municipio('3550704', 'São Sebastião', 'SP', 'Sudeste', -23.806, -45.399, ['sao sebastiao', 'sao sebastiao sp']),
+  municipio('1200807', 'Porto Acre', 'AC', 'Norte', -9.5898, -67.532997, ['porto acre', 'porto acre ac']),
+  municipio('1200393', 'Porto Walter', 'AC', 'Norte', -8.2667, -72.7425, ['porto walter', 'porto walter ac']),
+  municipio('2111508', 'São Mateus do Maranhão', 'MA', 'Nordeste', -4.0394, -44.470001, ['sao mateus do maranhao', 'sao mateus do maranhao ma']),
+  municipio('2110500', 'São Bento', 'MA', 'Nordeste', -2.7027, -44.823299, ['sao bento', 'sao bento ma']),
 ];
 
 const dadosBase = {
@@ -158,6 +162,24 @@ test('C-02: busca parcial preserva sufixos coincidentes com UF e mantém valida�
   const sp = await app.fetch(req(`${rest}/municipios?texto=Sao+Pa&uf=SP`));
   assert.equal(sp.status, 200);
   assert.equal((await sp.json()).resultados[0].codigo, '3550308');
+
+  // Prefixo terminado em sigla igual à UF passada separadamente preserva busca parcial do texto inteiro
+  const ac = await app.fetch(req(`${rest}/municipios?texto=Porto+Ac&uf=AC`));
+  assert.equal(ac.status, 200);
+  assert.deepEqual((await ac.json()).resultados.map((m) => m.codigo), ['1200807']);
+
+  const ma = await app.fetch(req(`${rest}/municipios?texto=Sao+Ma&uf=MA`));
+  assert.equal(ma.status, 200);
+  assert.deepEqual((await ma.json()).resultados.map((m) => m.codigo), ['2111508']);
+
+  // Prioridade de exato sem apelido "<nome> <uf>" e fallback parcial recortado com UFs iguais
+  const exatoMa = await app.fetch(req(`${rest}/municipios?texto=Edison+Lobao+MA&uf=MA`));
+  assert.equal(exatoMa.status, 200);
+  assert.deepEqual((await exatoMa.json()).resultados.map((m) => m.codigo), ['2104552']);
+
+  const fallbackMesmaUf = await app.fetch(req(`${rest}/municipios?texto=sao+sebast+AL&uf=AL`));
+  assert.equal(fallbackMesmaUf.status, 200);
+  assert.deepEqual((await fallbackMesmaUf.json()).resultados.map((m) => m.codigo), ['2708808']);
 
   // Fallback parcial com UF explícita no fim do texto
   const fallbackUf = await app.fetch(req(`${rest}/municipios?texto=sao+sebast+AL`));
